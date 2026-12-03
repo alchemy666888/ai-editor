@@ -1,0 +1,42 @@
+import type { EditorState } from "@codemirror/state";
+
+export type LanguageId = "text" | "javascript" | "typescript" | "json" | "html" | "css";
+export type LineEnding = "LF" | "CRLF" | "Mixed";
+export type Encoding = "UTF-8" | "UTF-8 BOM" | "Unsupported";
+
+export interface FileSystemFileHandleLike {
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void>; abort?(): Promise<void> }>;
+}
+
+export interface DocumentTab {
+  id: string;
+  name: string;
+  pathHint?: string;
+  state: EditorState;
+  savedText: string;
+  dirty: boolean;
+  recovered: boolean;
+  encoding: Encoding;
+  lineEnding: LineEnding;
+  language: LanguageId;
+  handle?: FileSystemFileHandleLike;
+  scrollTop: number;
+  originalBytes?: Uint8Array;
+  notice?: string;
+}
+
+export interface RecoveredDocument {
+  id: string;
+  name: string;
+  text: string;
+  savedText: string;
+  dirty: boolean;
+  encoding: Encoding;
+  lineEnding: LineEnding;
+  language: LanguageId;
+  selection: { anchor: number; head: number };
+  scrollTop: number;
+  recovered: boolean;
+}

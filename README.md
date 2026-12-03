@@ -1,0 +1,49 @@
+# Notepad Web
+
+A local-first, browser-based rewrite of the core Notepad++ document workflow, built with Next.js App Router, React, TypeScript, and CodeMirror 6.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open the printed local URL. Production mode:
+
+```bash
+npm run build
+npm start
+```
+
+Verification:
+
+```bash
+npm run typecheck
+npm test
+npm run test:e2e
+```
+
+## Implemented workflows
+
+- New, multi-file Open, Save, Save As, close confirmation, and duplicate basenames.
+- Per-tab CodeMirror state: contents, selection, scroll, syntax, and undo/redo history survive tab switches.
+- Line numbers/current line, status bar, indentation/outdentation, select all, word wrap, and JavaScript, TypeScript, JSON, HTML, and CSS highlighting.
+- Find Next/Previous, Replace, and one-undo-step Replace All with case, whole-word, ECMAScript regex, and wrap controls.
+- Direct local writes through the File System Access API, with file-input open and download export fallbacks. Status text distinguishes a direct write from an export.
+- UTF-8 with/without BOM and uniform LF/CRLF preservation. Mixed endings and invalid UTF-8 require an explicit conversion decision before overwrite.
+- IndexedDB recovery of open tabs and dirty drafts after reload. A recovered badge is distinct from a successful disk save.
+
+All document content remains on the device. There is no application server storage or telemetry.
+
+## Quick parity check
+
+Open a file containing exactly `alpha ALPHA alpha`, open Find/Replace, enter `alpha`, enable **Match case**, and disable **Wrap around**. Three Find Next actions select `[0,5)`, `[12,17)`, then fail while preserving `[12,17)`. From offset zero with wrapping enabled, the third action selects `[0,5)` again.
+
+See [the reference and parity report](docs/reference-and-parity.md) and [retained REA evidence](docs/evidence/rea.md).
+
+## Browser boundaries
+
+Chromium browsers support direct file handles. Other browsers use `<input type=file>` to open and a download to export. A downloaded copy cannot be proven written by the page, so the UI labels it as an export. Browser handles are intentionally not serialized into recovery; after reload, re-grant access or use Save As.
+
+The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes column editing, macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, shell integration, and Notepad++'s broader encoding/code-page set.
