@@ -107,6 +107,9 @@ test("quick open fits a narrow viewport", async ({ page }) => {
   await page.getByRole("button", { name: "Search files" }).click();
   const dialog = page.getByRole("dialog", { name: "Go to file" });
   await expect(dialog).toBeVisible();
+  const fitted = await dialog.boundingBox();
+  expect(fitted && fitted.x).toBeGreaterThanOrEqual(0);
+  expect(fitted && fitted.x + fitted.width).toBeLessThanOrEqual(390);
   await expect(dialog.getByLabel("Workspace filter")).toHaveValue(/.+/);
   await dialog.getByLabel("File name or path").fill("util.ts");
   await page.keyboard.press("Enter");
@@ -157,4 +160,50 @@ test("Save As detaches the tab from the original workspace path", async ({ page 
   await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme");
   await page.getByRole("tab", { name: /copy.txt/ }).click();
   await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme changed");
+});
+
+test("Go to file opens wider and keeps a dragged width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press("Control+p");
+  const dialog = page.getByRole("dialog", { name: "Go to file" });
+  await expect(dialog).toBeVisible();
+  const before = await dialog.boundingBox();
+  expect(before && before.width).toBeGreaterThan(880);
+  expect(before && before.width).toBeLessThanOrEqual(960.5);
+  expect(before && before.x).toBeGreaterThanOrEqual(16);
+  expect(before && before.x + before.width).toBeLessThanOrEqual(1424);
+
+  const handle = dialog.getByRole("separator", { name: "Resize width" });
+  const grip = await handle.boundingBox();
+  expect(grip).toBeTruthy();
+  const startX = grip!.x + grip!.width / 2;
+  const startY = grip!.y + grip!.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 160, startY, { steps: 8 });
+  await page.mouse.up();
+
+  const widened = await dialog.boundingBox();
+  expect(widened && widened.width).toBeGreaterThan((before?.width ?? 0) + 120);
+  expect(widened && widened.width).toBeLessThan((before?.width ?? 0) + 200);
+
+  await dialog.getByLabel("File name or path").fill("readme");
+  await expect(dialog.getByText("Open a local folder to search its files.")).toBeVisible();
+  const whileSearching = await dialog.boundingBox();
+  expect(whileSearching && Math.abs(whileSearching.width - (widened?.width ?? 0))).toBeLessThan(2);
+
+  const gripAtMax = await handle.boundingBox();
+  expect(gripAtMax).toBeTruthy();
+  await page.mouse.move(gripAtMax!.x + gripAtMax!.width / 2, gripAtMax!.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(2400, gripAtMax!.y + 40, { steps: 6 });
+  await page.mouse.up();
+  const clamped = await dialog.boundingBox();
+  expect(clamped && clamped.x).toBeGreaterThanOrEqual(16);
+  expect(clamped && clamped.x + clamped.width).toBeLessThanOrEqual(1424);
+  expect(clamped && clamped.width).toBeGreaterThan(1200);
+  expect(clamped && clamped.width).toBeLessThanOrEqual(1400.5);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });

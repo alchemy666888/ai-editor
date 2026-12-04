@@ -68,3 +68,24 @@ export function matchQuickOpen(entries: QuickOpenEntry[], options: QuickOpenQuer
   hits.sort((a, b) => b.score - a.score || a.entry.relativePath.localeCompare(b.entry.relativePath) || a.entry.workspaceName.localeCompare(b.entry.workspaceName));
   return { matches: hits.slice(0, limit).map((hit) => hit.entry), total: hits.length };
 }
+
+export const QUICK_OPEN_DEFAULT_WIDTH = 960;
+export const QUICK_OPEN_MIN_WIDTH = 420;
+export const QUICK_OPEN_GUTTER = 20;
+
+export function clampQuickOpenWidth(width: number, maxWidth: number) {
+  const max = Math.max(0, maxWidth);
+  const min = Math.min(QUICK_OPEN_MIN_WIDTH, max);
+  if (!Number.isFinite(width)) return Math.round(min);
+  return Math.round(Math.min(Math.max(width, min), max));
+}
+
+export function layoutQuickOpenWidth(preferredLeft: number, preferredWidth: number, viewportWidth: number) {
+  const gutter = QUICK_OPEN_GUTTER;
+  const maxWidth = Math.max(0, viewportWidth - gutter * 2);
+  const width = clampQuickOpenWidth(preferredWidth, maxWidth);
+  const minLeft = Math.min(gutter, Math.max(0, viewportWidth - width));
+  const maxLeft = Math.max(minLeft, viewportWidth - gutter - width);
+  const left = Math.round(Math.min(Math.max(preferredLeft, minLeft), maxLeft));
+  return { left, width };
+}

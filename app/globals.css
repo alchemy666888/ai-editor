@@ -64,7 +64,11 @@ kbd { color: var(--muted); font: 12px inherit; padding-left: 20px; }
 .panel-close { position: absolute; right: 9px; top: 8px; border: 0; background: transparent; font-size: 20px; }
 .editor-host { flex: 1; min-height: 0; overflow: hidden; font-size: 15px; }
 .cm-editor { height: 100%; font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-size: inherit; line-height: 1.5; }
-.quick-open { width: min(680px, 100%); }
+.quick-open { position: relative; }
+.quick-open-resize { position: absolute; top: 0; right: 0; z-index: 1; width: 14px; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0 6px 6px 0; background: transparent; cursor: ew-resize; touch-action: none; }
+.quick-open-resize::after { content: ""; position: absolute; top: 50%; right: 4px; width: 4px; height: 42px; transform: translateY(-50%); border-left: 1px solid #b7c0cb; border-right: 1px solid #b7c0cb; }
+.quick-open-resize:hover::after, .quick-open-resize:focus-visible::after { border-color: var(--accent); }
+.quick-open-resize:focus-visible { outline: 2px solid #0b70e0; outline-offset: -2px; }
 .quick-open input, .quick-open select { height: 32px; border: 1px solid #9ea8b5; padding: 3px 8px; }
 .quick-open input { width: 100%; }
 .quick-open-options { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 10px 0; }
