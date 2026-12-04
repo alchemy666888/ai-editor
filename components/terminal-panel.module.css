@@ -1,0 +1,177 @@
+.panel {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #2a3546;
+  background: #1b2330;
+  color: #e8eef6;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.resize {
+  flex: 0 0 auto;
+  height: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #2a3546;
+  background: #e7ebf1;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.resize:hover,
+.resize:focus-visible {
+  background: var(--accent);
+}
+
+.bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px 0 4px;
+  background: #243140;
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  max-width: 180px;
+  border-radius: 3px 3px 0 0;
+}
+
+.tab[data-active="true"] {
+  background: #1b2330;
+}
+
+.tabButton {
+  border: 0;
+  background: transparent;
+  color: #d5deea;
+  padding: 6px 4px 6px 8px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab[data-active="true"] .tabButton {
+  color: white;
+}
+
+.closeTab,
+.add,
+.hide {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: #c5d0de;
+  border-radius: 3px;
+}
+
+.closeTab {
+  padding: 0 6px 0 2px;
+  font-size: 16px;
+}
+
+.add,
+.hide {
+  width: 28px;
+  height: 26px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.closeTab:hover,
+.add:hover,
+.hide:hover,
+.tabButton:hover {
+  background: #31445c;
+  color: white;
+}
+
+.meta {
+  max-width: 34%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #9aabbf;
+  font-size: 12px;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
+  padding: 4px 6px 6px;
+}
+
+.viewport[data-active="false"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.viewport :global(.xterm) {
+  height: 100%;
+}
+
+.screen {
+  width: 100%;
+  height: 100%;
+}
+
+.empty,
+.exited {
+  margin: 0;
+  padding: 12px;
+  color: #c5d0de;
+}
+
+.exited {
+  position: absolute;
+  z-index: 2;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  background: #243140ee;
+}
+
+.error {
+  margin: 0;
+  color: #ffb4b4;
+}
+
+.retry {
+  margin-left: 8px;
+  border: 1px solid #9aa6b4;
+  border-radius: 3px;
+  background: #fff;
+  color: #20242b;
+  padding: 3px 8px;
+}
+
+@media (max-width: 650px) {
+  .meta { display: none; }
+}

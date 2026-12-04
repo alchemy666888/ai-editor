@@ -31,6 +31,12 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "Tab", ctrlKey: true, shiftKey: true })?.id).toBe("previousTab");
     expect(shortcut({ key: "PageDown", ctrlKey: true })?.id).toBe("nextTab");
     expect(shortcut({ key: "PageUp", ctrlKey: true })?.id).toBe("previousTab");
+    expect(shortcut({ key: "`", ctrlKey: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "`", metaKey: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true })?.id).toBe("suppress");
+    expect(shortcut({ key: "j", altKey: true, shiftKey: true, inEditor: true })?.id).toBe("validateJson");
+    expect(shortcut({ key: "F", altKey: true, shiftKey: true })?.id).toBe("formatJson");
+    expect(shortcutFromKey({ key: "f", altKey: true, shiftKey: true, inField: true })).toBeNull();
   });
 
   it("leaves native editing keys to the focused field or the editor", () => {
@@ -46,6 +52,10 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "ArrowUp", altKey: true })?.id).toBe("moveLineUp");
     expect(shortcutFromKey({ key: "i", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, altKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "a", inTerminal: true })).toBeNull();
+    expect(shortcutFromKey({ key: "v", ctrlKey: true, inTerminal: true })).toBeNull();
+    expect(shortcutFromKey({ key: "s", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
+    expect(shortcut({ key: "`", ctrlKey: true, inTerminal: true })?.id).toBe("toggleTerminal");
   });
 
   it("parses go-to-line text and filters open names", () => {
@@ -68,12 +78,23 @@ function legacyShortcut(press: KeyPress): ShortcutDecision | null {
   const inEditor = Boolean(press.inEditor);
   const handled = (id: ShortcutId): ShortcutDecision => ({ id, prevent: true, stop: true });
   if (alt && mod && key.length === 1) return null;
+  if (mod && !shift && !alt && key === "`") return handled("toggleTerminal");
+  if (press.inTerminal) {
+    if (key === "F12" || (mod && shift && (lower === "i" || lower === "j"))) return null;
+    if (mod && !alt && (lower === "c" || lower === "v" || lower === "x")) return null;
+    if (mod || alt || key === "F5") return { id: "terminalPassthrough", prevent: true, stop: false };
+    return null;
+  }
   if (key === "F5") return handled("suppress");
   if (key === "F3") return handled(shift ? "findPrevious" : "findNext");
   if (!mod && alt && (key === "ArrowUp" || key === "ArrowDown")) {
     if (inField || inEditor) return null;
     if (key === "ArrowUp") return handled(shift ? "copyLineUp" : "moveLineUp");
     return handled(shift ? "copyLineDown" : "moveLineDown");
+  }
+  if (!mod && alt && shift && (lower === "j" || lower === "f")) {
+    if (inField) return null;
+    return handled(lower === "j" ? "validateJson" : "formatJson");
   }
   if (!mod) return null;
   if (shift && (lower === "i" || lower === "j" || lower === "c") || key === "F12") return null;
@@ -135,7 +156,7 @@ describe("shortcut map parity", () => {
   it("matches the original editor shortcut decisions", () => {
     const keys = [
       ..."abcdefghijklmnopqrstuvwxyz",
-      ..."=+-_/?0",
+      ..."=+-_/?0`",
       "Tab", "Enter", "Escape", "Backspace", " ",
       "F1", "F2", "F3", "F4", "F5", "F12",
       "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -147,11 +168,11 @@ describe("shortcut map parity", () => {
         for (const shiftKey of [false, true]) {
           for (const altKey of [false, true]) {
             for (const metaKey of [false, true]) {
-              for (const context of [{}, { inField: true }, { inEditor: true }, { inField: true, inEditor: true }]) {
+              for (const context of [{}, { inField: true }, { inEditor: true }, { inField: true, inEditor: true }, { inTerminal: true }]) {
                 const press = { key, ctrlKey, shiftKey, altKey, metaKey, ...context };
                 const legacy = legacyShortcut(press);
                 const current = shortcutFromKey(press);
-                if (legacy?.id !== current?.id || Boolean(legacy) !== Boolean(current)) {
+                if (legacy?.id !== current?.id || legacy?.prevent !== current?.prevent || legacy?.stop !== current?.stop) {
                   mismatches.push(`${JSON.stringify(press)} legacy=${legacy?.id ?? "null"} current=${current?.id ?? "null"}`);
                 }
               }
@@ -224,6 +245,9 @@ describe("shortcut overrides", () => {
     expect(primaryShortcut(bindings, "toggleComment")).toBe("Ctrl+/");
     expect(primaryShortcut(bindings, "findNext")).toBe("F3");
     expect(primaryShortcut(bindings, "findPrevious")).toBe("Shift+F3");
+    expect(primaryShortcut(bindings, "toggleTerminal")).toBe("Ctrl+`");
+    expect(primaryShortcut(bindings, "validateJson")).toBe("Alt+Shift+J");
+    expect(primaryShortcut(bindings, "formatJson")).toBe("Alt+Shift+F");
   });
 });
 

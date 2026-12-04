@@ -3,7 +3,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { defaultBindings, formatCombo, isDefaultBinding, shortcutCommandLabels, type ShortcutBinding, type ShortcutId } from "@/lib/shortcuts";
 
-const commandOptions = (Object.entries(shortcutCommandLabels) as [ShortcutId, string][]).sort((left, right) => left[1].localeCompare(right[1]));
+const commandOptions = (Object.entries(shortcutCommandLabels) as [ShortcutId, string][])
+  .filter(([id]) => id !== "terminalPassthrough")
+  .sort((left, right) => left[1].localeCompare(right[1]));
 const defaultBindingIds = new Set(defaultBindings.map((binding) => binding.id));
 
 export default function ShortcutManager({

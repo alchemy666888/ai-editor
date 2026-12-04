@@ -8,6 +8,7 @@ import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKe
 import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
+import { documentLocation, formatJson, jsonFailureSummary, jsonSlice, validateJson } from "@/lib/json";
 import { languageExtension, languageLabel } from "@/lib/languages";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
@@ -18,8 +19,10 @@ import ShortcutManager from "@/components/ShortcutManager";
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
 import OutlinePanel from "@/components/OutlinePanel";
+import TerminalPanel from "@/components/TerminalPanel";
 import outlineStyles from "@/components/outline-panel.module.css";
 import ContentSearch from "@/components/ContentSearch";
+import GitPanel from "@/components/GitPanel";
 import QuickOpen from "@/components/QuickOpen";
 
 declare global {
@@ -101,6 +104,9 @@ export default function NotepadApp() {
   const [menu, setMenu] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const terminalOpenRef = useRef(false);
+  terminalOpenRef.current = terminalOpen;
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState<SearchOptions>(initialSearch);
   const [replacement, setReplacement] = useState("");
@@ -112,6 +118,8 @@ export default function NotepadApp() {
   const [quickOpenWorkspace, setQuickOpenWorkspace] = useState("all");
   const [contentSearch, setContentSearch] = useState(false);
   const [contentSearchWorkspace, setContentSearchWorkspace] = useState("all");
+  const [gitOpen, setGitOpen] = useState(false);
+  const [gitWorkspaceId, setGitWorkspaceId] = useState("");
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
   const [editorFont, setEditorFont] = useState(EDITOR_FONT_DEFAULT);
@@ -835,6 +843,20 @@ export default function NotepadApp() {
     setContentSearch(true);
   }, []);
 
+  const openGit = useCallback((workspaceId?: string) => {
+    setMenu(null);
+    setQuickOpen(false);
+    setContentSearch(false);
+    setGotoOpen(false);
+    const current = documentsRef.current.find((document) => document.id === activeIdRef.current);
+    const preferred = workspaceId
+      || (current?.workspaceId && workspacesRef.current.some((workspace) => workspace.id === current.workspaceId) ? current.workspaceId : "")
+      || workspacesRef.current[0]?.id
+      || "";
+    setGitWorkspaceId(preferred);
+    setGitOpen(true);
+  }, []);
+
   const openGoto = useCallback(() => {
     const view = viewRef.current;
     const line = view ? view.state.doc.lineAt(view.state.selection.main.head).number : 1;
@@ -930,6 +952,47 @@ export default function NotepadApp() {
     setMessage(size === EDITOR_FONT_DEFAULT ? "Editor font reset." : `Editor font ${size}px.`);
   }, []);
 
+  const applyJson = useCallback((action: "validate" | "format") => {
+    const view = viewRef.current;
+    if (!view) return;
+    setMenu(null);
+    const full = view.state.doc.toString();
+    const main = view.state.selection.main;
+    const slice = jsonSlice(full, { from: main.from, to: main.to });
+    if (action === "validate") {
+      const result = validateJson(slice.text);
+      if (!result.ok) {
+        const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+        if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+        setMessage(jsonFailureSummary(result, slice.scope, location));
+      } else {
+        setMessage(slice.scope === "selection" ? "Selection is valid JSON." : "Valid JSON.");
+      }
+      view.focus();
+      return;
+    }
+    const result = formatJson(slice.text);
+    if (!result.ok) {
+      const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+      if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+      setMessage(jsonFailureSummary(result, slice.scope, location));
+      view.focus();
+      return;
+    }
+    if (!result.changed) {
+      setMessage(slice.scope === "selection" ? "Selection is already formatted." : "JSON is already formatted.");
+      view.focus();
+      return;
+    }
+    view.dispatch({
+      changes: { from: slice.from, to: slice.to, insert: result.text },
+      selection: { anchor: slice.from },
+      scrollIntoView: true,
+    });
+    setMessage(slice.scope === "selection" ? "Formatted the JSON selection." : "Formatted JSON.");
+    view.focus();
+  }, []);
+
   const clearChord = useCallback(() => {
     chordRef.current = false;
     if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
@@ -945,6 +1008,13 @@ export default function NotepadApp() {
     } catch {
       setMessage("Shortcut changes could not be saved in this browser.");
     }
+  };
+
+  const toggleTerminalPanel = () => {
+    const next = !terminalOpenRef.current;
+    terminalOpenRef.current = next;
+    setTerminalOpen(next);
+    if (!next) viewRef.current?.focus();
   };
 
   runShortcutRef.current = (event: KeyboardEvent) => {
@@ -1003,6 +1073,22 @@ export default function NotepadApp() {
       return;
     }
 
+    if (gitOpen) {
+      if (event.key === "Escape" && !mod && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        setGitOpen(false);
+        viewRef.current?.focus();
+        return;
+      }
+      const decision = shortcutFromKey(press, shortcutBindings);
+      if (decision?.prevent) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+
     if (event.key === "Escape" && !mod && !event.altKey) {
       if (chordRef.current) {
         clearChord();
@@ -1039,6 +1125,10 @@ export default function NotepadApp() {
 
     if (!decision) decision = shortcutFromKey(press, shortcutBindings);
     if (!decision) return;
+    if (decision.id === "terminalPassthrough") {
+      if (decision.prevent) event.preventDefault();
+      return;
+    }
     if (event.repeat && !isRepeatableShortcut(decision.id)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1104,6 +1194,8 @@ export default function NotepadApp() {
       zoomIn: () => changeFont(editorFontRef.current + 1),
       zoomOut: () => changeFont(editorFontRef.current - 1),
       zoomReset: () => changeFont(EDITOR_FONT_DEFAULT),
+      validateJson: () => applyJson("validate"),
+      formatJson: () => applyJson("format"),
       chord: () => {
         chordRef.current = true;
         chordLeaderRef.current = event.key.toLowerCase();
@@ -1112,6 +1204,7 @@ export default function NotepadApp() {
         setMessage(chordPrompt(shortcutBindings, event.key));
       },
       build: () => setMessage("Build command ran."),
+      toggleTerminal: () => toggleTerminalPanel(),
       suppress: () => {
         const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
         const newTab = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t" && !event.shiftKey;
@@ -1199,6 +1292,10 @@ export default function NotepadApp() {
             {item("Indent", () => runEditorCommand(indentMore), "Tab")}
             {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
           </>)}
+          {menuButton("JSON", <>
+            {item("Validate JSON", () => applyJson("validate"), primaryShortcut(shortcutBindings, "validateJson"))}
+            {item("Format JSON", () => applyJson("format"), primaryShortcut(shortcutBindings, "formatJson"))}
+          </>)}
           {menuButton("Search", <>
             {item("Find…", () => openFind(false), primaryShortcut(shortcutBindings, "find"))}
             {item("Replace…", () => openFind(true), primaryShortcut(shortcutBindings, "replace"))}
@@ -1207,16 +1304,20 @@ export default function NotepadApp() {
             {item("Find Previous", () => runFind("previous"), primaryShortcut(shortcutBindings, "findPrevious"))}
             {item("Go to Line…", openGoto, primaryShortcut(shortcutBindings, "goto"))}
           </>)}
+          {menuButton("Git", <>
+            {item("Open Git panel", () => openGit(), "")}
+          </>)}
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
+            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, primaryShortcut(shortcutBindings, "toggleTerminal"), terminalOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
           {menuButton("Settings", <>
             {item("Keyboard Shortcuts…", () => { setShortcutNotice(""); setShortcutsOpen(true); setMenu(null); })}
           </>)}
         </nav>
-        <div className="toolbar" aria-label="Toolbar">
+        <div className="toolbar" role="toolbar" aria-label="Toolbar">
           <button aria-label="New document" title="New" onClick={() => addDocument()}>＋</button>
           <button aria-label="Open files" title="Open" onClick={() => void openFiles()}>▱</button>
           <button aria-label="Open folder" title="Open folder" onClick={() => void openFolder()}>▦</button>
@@ -1228,7 +1329,9 @@ export default function NotepadApp() {
           <button aria-label="Go to file" title={`Go to file (${primaryShortcut(shortcutBindings, "quickOpen") || "unbound"})`} onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
           <button aria-label="Find in files" title={`Find in files (${primaryShortcut(shortcutBindings, "findInFiles") || "unbound"})`} onClick={() => openContentSearch()}>≡</button>
+          <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
+          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title={`Terminal (${primaryShortcut(shortcutBindings, "toggleTerminal") || "unbound"})`} onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -1266,11 +1369,12 @@ export default function NotepadApp() {
                 {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}`}
               </p>
               {workspace.status === "needs-access" && workspace.handle && <button type="button" onClick={() => { void requestDirectoryAccess(workspace.handle!).then((granted) => { if (granted) void indexWorkspace(workspace.id); else setMessage(`Access to ${workspace.name} was not granted.`); }); }}>Grant access</button>}
-              {workspace.status === "ready" && <div className="workspace-actions">
-                {workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
-                <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); setContentSearch(false); }}>Search files</button>
-                <button type="button" onClick={() => openContentSearch(workspace.id)}>Find in files</button>
-              </div>}
+              <div className="workspace-actions">
+                {workspace.status === "ready" && workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
+                {workspace.status === "ready" && <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); setContentSearch(false); }}>Search files</button>}
+                {workspace.status === "ready" && <button type="button" onClick={() => openContentSearch(workspace.id)}>Find in files</button>}
+                <button type="button" onClick={() => openGit(workspace.id)} aria-label={`Git for ${workspace.name}`}>Git</button>
+              </div>
             </section>
           ))}
         </div>
@@ -1326,6 +1430,7 @@ export default function NotepadApp() {
           />
         )}
       </div>
+      <TerminalPanel open={terminalOpen} onHide={toggleTerminalPanel} />
       </div>
       </div>
 
@@ -1345,6 +1450,13 @@ export default function NotepadApp() {
         initialWorkspaceId={quickOpenWorkspace}
         onOpen={(entry) => void openQuickFile(entry)}
         onClose={() => { setQuickOpen(false); viewRef.current?.focus(); }}
+        onOpenFolder={() => void openFolder()}
+      />}
+
+      {gitOpen && <GitPanel
+        workspaces={workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+        initialWorkspaceId={gitWorkspaceId}
+        onClose={() => { setGitOpen(false); viewRef.current?.focus(); }}
         onOpenFolder={() => void openFolder()}
       />}
 

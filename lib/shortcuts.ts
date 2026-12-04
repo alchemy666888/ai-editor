@@ -34,9 +34,13 @@ export type ShortcutId =
   | "zoomIn"
   | "zoomOut"
   | "zoomReset"
+  | "validateJson"
+  | "formatJson"
   | "chord"
   | "suppress"
-  | "build";
+  | "build"
+  | "toggleTerminal"
+  | "terminalPassthrough";
 
 export interface KeyPress {
   key: string;
@@ -46,6 +50,7 @@ export interface KeyPress {
   shiftKey?: boolean;
   inField?: boolean;
   inEditor?: boolean;
+  inTerminal?: boolean;
 }
 
 export interface ShortcutDecision {
@@ -125,6 +130,10 @@ export const shortcutCommandLabels: Record<ShortcutId, string> = {
   chord: "Chord Prefix",
   suppress: "Block Browser Shortcut",
   build: "Build",
+  validateJson: "Validate JSON",
+  formatJson: "Format JSON",
+  toggleTerminal: "Toggle Terminal",
+  terminalPassthrough: "Let Terminal Handle Shortcut",
 };
 
 const either = "any" as const;
@@ -157,6 +166,9 @@ export const defaultBindings: readonly ShortcutBinding[] = [
   defineShortcut("copy-line-up", "copyLineUp", "arrowup", false, true, true, "plain"),
   defineShortcut("move-line-down", "moveLineDown", "arrowdown", false, false, true, "plain"),
   defineShortcut("copy-line-down", "copyLineDown", "arrowdown", false, true, true, "plain"),
+  defineShortcut("validate-json", "validateJson", "j", false, true, true, "not-field"),
+  defineShortcut("format-json", "formatJson", "f", false, true, true, "not-field"),
+  defineShortcut("toggle-terminal", "toggleTerminal", "`", true, false, false, "always"),
   defineShortcut("save", "save", "s", true, false, false, "always"),
   defineShortcut("save-as", "saveAs", "s", true, true, false, "always"),
   defineShortcut("find-in-files", "findInFiles", "f", true, true, false, "always"),
@@ -333,14 +345,32 @@ function combosEqual(left: KeyCombo | null, right: KeyCombo | null): boolean {
   return leftAliases.length === rightAliases.length && leftAliases.every((alias, index) => alias === rightAliases[index]);
 }
 
+function terminalToggle(press: KeyPress, bindings: readonly ShortcutBinding[]): ShortcutDecision | null {
+  for (const binding of bindings) {
+    if (binding.command !== "toggleTerminal" || !binding.combo || !comboMatchesPress(binding.combo, press)) continue;
+    if (!whenMatches(binding.when, press)) continue;
+    return handled(binding.command);
+  }
+  return null;
+}
+
 export function shortcutFromKey(press: KeyPress, bindings: readonly ShortcutBinding[] = defaultBindings): ShortcutDecision | null {
   const mod = Boolean(press.ctrlKey || press.metaKey);
   const alt = Boolean(press.altKey);
   const shift = Boolean(press.shiftKey);
+  const lower = press.key.toLowerCase();
   // AltGr types characters through Ctrl+Alt. Leave those to the field or editor.
   if (alt && mod && press.key.length === 1) return null;
+  if (press.inTerminal) {
+    if (press.key === "F12" || (mod && shift && (lower === "i" || lower === "j"))) return null;
+    if (mod && !alt && (lower === "c" || lower === "v" || lower === "x")) return null;
+    const toggle = terminalToggle(press, bindings);
+    if (toggle) return toggle;
+    if (mod || alt || press.key === "F5") return { id: "terminalPassthrough", prevent: true, stop: false };
+    return null;
+  }
   // Leave the browser devtools chords alone.
-  if (mod && ((shift && ["i", "j", "c"].includes(press.key.toLowerCase())) || press.key === "F12")) return null;
+  if (mod && ((shift && (lower === "i" || lower === "j" || lower === "c")) || press.key === "F12")) return null;
   for (const binding of bindings) {
     if (!binding.combo || !comboMatchesPress(binding.combo, press)) continue;
     if (!whenMatches(binding.when, press)) continue;
@@ -500,11 +530,12 @@ export function resetBinding(bindings: readonly ShortcutBinding[], id: string): 
   return bindings.map((binding) => binding.id === id ? original : binding);
 }
 
-export function keyContext(target: EventTarget | null): { inField: boolean; inEditor: boolean } {
-  if (typeof Element === "undefined" || !(target instanceof Element)) return { inField: false, inEditor: false };
-  if (target.closest(".cm-editor")) return { inField: false, inEditor: true };
-  if (target.closest("input, textarea, select, [contenteditable='true']")) return { inField: true, inEditor: false };
-  return { inField: false, inEditor: false };
+export function keyContext(target: EventTarget | null): { inField: boolean; inEditor: boolean; inTerminal: boolean } {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return { inField: false, inEditor: false, inTerminal: false };
+  if (target.closest(".xterm")) return { inField: false, inEditor: false, inTerminal: true };
+  if (target.closest(".cm-editor")) return { inField: false, inEditor: true, inTerminal: false };
+  if (target.closest("input, textarea, select, [contenteditable='true']")) return { inField: true, inEditor: false, inTerminal: false };
+  return { inField: false, inEditor: false, inTerminal: false };
 }
 
 const repeatable = new Set<ShortcutId>([
