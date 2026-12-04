@@ -20,6 +20,21 @@ describe("double-click identifier ranges", () => {
     expect(doubleClickRange("===", 1)).toEqual({ from: 0, to: 3 });
   });
 
+  it("keeps non-BMP letters and combining marks inside the word", () => {
+    const desert = "a\u{10400}b";
+    expect(doubleClickRange(desert, 0)).toEqual({ from: 0, to: desert.length });
+    expect(doubleClickRange(desert, 2)).toEqual({ from: 0, to: desert.length });
+    const surrounded = `x ${desert} y`;
+    const atLetter = surrounded.indexOf("a");
+    expect(surrounded.slice(...Object.values(doubleClickRange(surrounded, atLetter)))).toBe(desert);
+    expect(surrounded.slice(...Object.values(doubleClickRange(surrounded, atLetter + 2)))).toBe(desert);
+    const accented = "cafe\u0301";
+    expect(doubleClickRange(accented, accented.length - 1)).toEqual({ from: 0, to: accented.length });
+    const line = `const ${accented} = 1`;
+    const range = doubleClickRange(line, line.indexOf(accented) + accented.length - 1);
+    expect(line.slice(range.from, range.to)).toBe(accented);
+  });
+
   it("uses the character under a right-half click and language word characters", () => {
     expect(doubleClickRange("snake_case", "snake_case".length, "", -1)).toEqual({ from: 0, to: 10 });
     expect("foo-bar".slice(...Object.values(doubleClickRange("foo-bar", 0)))).toBe("foo");
