@@ -38,9 +38,10 @@ npm run test:e2e
 - Several local folders can be open as workspaces at once. Chromium keeps folder access for the next visit; other browsers open a folder for the current session.
 - Ctrl+P (Go to File) opens a file by typing its name or relative path as plain text, or as a JavaScript regular expression matched against the name or the path.
 - Ctrl+Shift+F (Find in Files) searches the text inside indexed files across every open workspace, one workspace, or a folder path. Each result shows the matching line and its file path. Plain text and JavaScript regular expressions are both supported. Files are read in small batches so a large folder stays usable.
+- Git for an open workspace: status, commit, pull, push, and conflict resolution. Commands run with the git binary on the machine serving the app. GitHub and GitLab are ordinary git remotes (HTTPS or SSH), using the credentials already configured on that machine.
 - View → Terminal, the toolbar `>_` button, or Ctrl+` opens a terminal panel. It runs the machine's shell in a real PTY inside the Next.js process, streams stdout and stderr, and can keep more than one session. Hiding the panel leaves the shell running. Closing a session tab stops that shell.
 
-All document content remains on the device. There is no application server storage or telemetry.
+Document text stays on the device. The app does not keep documents or Git data of its own, and it does not send telemetry. Git actions shell out to the local git binary for the workspace directory you enter.
 
 ## Quick parity check
 
@@ -53,3 +54,5 @@ See [the reference and parity report](docs/reference-and-parity.md) and [retaine
 Chromium browsers support direct file handles. Other browsers use `<input type=file>` to open and a download to export. A downloaded copy cannot be proven written by the page, so the UI labels it as an export. Browser handles are intentionally not serialized into recovery; after reload, re-grant access or use Save As.
 
 The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, Windows shell integration, and Notepad++'s broader encoding/code-page set. Workspace indexing and Find in Files skip `node_modules`, `.git`, `.next`, `dist`, `coverage`, `.turbo`, `.cache`, and `out`. The terminal runs as the operating-system user that started the app, on that machine only.
+
+The Git panel needs the workspace directory on the computer running the server, because the browser folder picker does not expose that path. Open it from the Git button on a workspace, the Git toolbar button, or Git → Open Git panel. Pull and push then use that repository’s remote as-is.

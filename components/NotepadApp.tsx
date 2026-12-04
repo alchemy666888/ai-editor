@@ -21,6 +21,7 @@ import OutlinePanel from "@/components/OutlinePanel";
 import TerminalPanel from "@/components/TerminalPanel";
 import outlineStyles from "@/components/outline-panel.module.css";
 import ContentSearch from "@/components/ContentSearch";
+import GitPanel from "@/components/GitPanel";
 import QuickOpen from "@/components/QuickOpen";
 
 declare global {
@@ -115,6 +116,8 @@ export default function NotepadApp() {
   const [quickOpenWorkspace, setQuickOpenWorkspace] = useState("all");
   const [contentSearch, setContentSearch] = useState(false);
   const [contentSearchWorkspace, setContentSearchWorkspace] = useState("all");
+  const [gitOpen, setGitOpen] = useState(false);
+  const [gitWorkspaceId, setGitWorkspaceId] = useState("");
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
   const [editorFont, setEditorFont] = useState(EDITOR_FONT_DEFAULT);
@@ -833,6 +836,20 @@ export default function NotepadApp() {
     setContentSearch(true);
   }, []);
 
+  const openGit = useCallback((workspaceId?: string) => {
+    setMenu(null);
+    setQuickOpen(false);
+    setContentSearch(false);
+    setGotoOpen(false);
+    const current = documentsRef.current.find((document) => document.id === activeIdRef.current);
+    const preferred = workspaceId
+      || (current?.workspaceId && workspacesRef.current.some((workspace) => workspace.id === current.workspaceId) ? current.workspaceId : "")
+      || workspacesRef.current[0]?.id
+      || "";
+    setGitWorkspaceId(preferred);
+    setGitOpen(true);
+  }, []);
+
   const openGoto = useCallback(() => {
     const view = viewRef.current;
     const line = view ? view.state.doc.lineAt(view.state.selection.main.head).number : 1;
@@ -986,6 +1003,29 @@ export default function NotepadApp() {
     if (event.isComposing) return;
     const context = keyContext(event.target);
     const mod = event.ctrlKey || event.metaKey;
+
+    if (gitOpen) {
+      if (event.key === "Escape" && !mod && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        setGitOpen(false);
+        viewRef.current?.focus();
+        return;
+      }
+      const decision = shortcutFromKey({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        ...context,
+      });
+      if (decision?.prevent) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
 
     if (event.key === "Escape" && !mod && !event.altKey) {
       if (chordRef.current) {
@@ -1202,6 +1242,9 @@ export default function NotepadApp() {
             {item("Find Previous", () => runFind("previous"), "Shift+F3")}
             {item("Go to Line…", openGoto, "Ctrl+G")}
           </>)}
+          {menuButton("Git", <>
+            {item("Open Git panel", () => openGit(), "")}
+          </>)}
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
@@ -1209,7 +1252,7 @@ export default function NotepadApp() {
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
         </nav>
-        <div className="toolbar" aria-label="Toolbar">
+        <div className="toolbar" role="toolbar" aria-label="Toolbar">
           <button aria-label="New document" title="New" onClick={() => addDocument()}>＋</button>
           <button aria-label="Open files" title="Open" onClick={() => void openFiles()}>▱</button>
           <button aria-label="Open folder" title="Open folder" onClick={() => void openFolder()}>▦</button>
@@ -1221,6 +1264,7 @@ export default function NotepadApp() {
           <button aria-label="Go to file" title="Go to file (Ctrl+P)" onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
           <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
+          <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
           <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+`)" onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
@@ -1260,11 +1304,12 @@ export default function NotepadApp() {
                 {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}`}
               </p>
               {workspace.status === "needs-access" && workspace.handle && <button type="button" onClick={() => { void requestDirectoryAccess(workspace.handle!).then((granted) => { if (granted) void indexWorkspace(workspace.id); else setMessage(`Access to ${workspace.name} was not granted.`); }); }}>Grant access</button>}
-              {workspace.status === "ready" && <div className="workspace-actions">
-                {workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
-                <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); setContentSearch(false); }}>Search files</button>
-                <button type="button" onClick={() => openContentSearch(workspace.id)}>Find in files</button>
-              </div>}
+              <div className="workspace-actions">
+                {workspace.status === "ready" && workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
+                {workspace.status === "ready" && <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); setContentSearch(false); }}>Search files</button>}
+                {workspace.status === "ready" && <button type="button" onClick={() => openContentSearch(workspace.id)}>Find in files</button>}
+                <button type="button" onClick={() => openGit(workspace.id)} aria-label={`Git for ${workspace.name}`}>Git</button>
+              </div>
             </section>
           ))}
         </div>
@@ -1340,6 +1385,13 @@ export default function NotepadApp() {
         initialWorkspaceId={quickOpenWorkspace}
         onOpen={(entry) => void openQuickFile(entry)}
         onClose={() => { setQuickOpen(false); viewRef.current?.focus(); }}
+        onOpenFolder={() => void openFolder()}
+      />}
+
+      {gitOpen && <GitPanel
+        workspaces={workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+        initialWorkspaceId={gitWorkspaceId}
+        onClose={() => { setGitOpen(false); viewRef.current?.focus(); }}
         onOpenFolder={() => void openFolder()}
       />}
 
