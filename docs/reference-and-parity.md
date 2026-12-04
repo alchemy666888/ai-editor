@@ -46,7 +46,7 @@ Run on 2026-12-04 (Asia/Hong_Kong):
 
 - `npm run typecheck` — passed.
 - `npm test` — 3 files, 12 tests passed.
-- `npm run test:e2e` — 7 Playwright Chromium tests passed through the actual CodeMirror UI, including multi-folder quick open by plain text and regular expression.
+- `npm run test:e2e` — 9 Playwright Chromium tests passed through the actual CodeMirror UI, including multi-folder quick open by plain text and regular expression, focus when the file is already open, and Save As leaving the original path.
 - `npm run build` — passed; Next.js 16.5.0 compiled and prerendered `/` as static output.
 
 The direct File System Access API success, rejection, and Save As cancellation cases use browser API mocks because automated Chromium cannot grant a real OS file handle. File-input opening, download fallback, IndexedDB reload, keyboard editing, search, replacement, tabs, and undo run through the real browser implementations. Byte serialization itself is also covered without mocks by unit tests.

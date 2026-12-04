@@ -217,7 +217,10 @@ export default function NotepadApp() {
   }, [ready, requestRender]);
 
   const switchDocument = useCallback((documentId: string) => {
-    if (documentId === activeIdRef.current) return;
+    if (documentId === activeIdRef.current) {
+      requestAnimationFrame(() => viewRef.current?.focus());
+      return;
+    }
     const current = documentsRef.current.find((item) => item.id === activeIdRef.current);
     if (current && viewRef.current) {
       current.state = viewRef.current.state;
@@ -375,11 +378,11 @@ export default function NotepadApp() {
     const workspace = workspacesRef.current.find((item) => item.id === entry.workspaceId);
     const file = workspace?.files.find((item) => item.relativePath === entry.relativePath);
     setQuickOpen(false);
-    if (!workspace || !file) {
-      setMessage("That file is no longer in the workspace index.");
-      return;
-    }
     try {
+      if (!workspace || !file) {
+        setMessage("That file is no longer in the workspace index.");
+        return;
+      }
       const blob = file.file ?? await file.handle?.getFile();
       if (!blob) {
         setMessage(`Could not read ${entry.relativePath}.`);
@@ -388,6 +391,8 @@ export default function NotepadApp() {
       await loadFile(blob, file.handle, { workspaceId: workspace.id, relativePath: file.relativePath, pathHint: `${workspace.name}/${file.relativePath}` });
     } catch (error) {
       setMessage(`Open failed: ${errorMessage(error)}`);
+    } finally {
+      requestAnimationFrame(() => viewRef.current?.focus());
     }
   }, [loadFile]);
 
@@ -452,6 +457,9 @@ export default function NotepadApp() {
     anchor.download = document.name;
     anchor.click();
     URL.revokeObjectURL(url);
+    document.workspaceId = undefined;
+    document.relativePath = undefined;
+    document.pathHint = undefined;
     markSaved(document, fidelity, `Exported a new copy of ${document.name}; the browser did not grant direct file access.`);
     return true;
   }, [markSaved]);
@@ -464,6 +472,7 @@ export default function NotepadApp() {
       return false;
     }
     const bytes = encodeDocument(document.state.doc.toString(), fidelity.encoding, fidelity.lineEnding);
+    const previousHandle = document.handle;
     let handle = forceSaveAs ? undefined : document.handle;
     try {
       if (!handle && window.showSaveFilePicker) {
@@ -478,9 +487,15 @@ export default function NotepadApp() {
           await writable.abort?.().catch(() => undefined);
           throw error;
         }
+        const savedToNewFile = forceSaveAs || handle !== previousHandle;
         document.handle = handle;
         document.name = handle.name;
         document.language = detectLanguage(handle.name);
+        if (savedToNewFile) {
+          document.workspaceId = undefined;
+          document.relativePath = undefined;
+          document.pathHint = undefined;
+        }
         markSaved(document, fidelity, `Saved directly to ${handle.name}.`);
         return true;
       }

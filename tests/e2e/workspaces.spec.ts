@@ -114,3 +114,47 @@ test("quick open fits a narrow viewport", async ({ page }) => {
   const editor = await page.locator(".cm-editor").boundingBox();
   expect(editor && editor.height).toBeGreaterThan(80);
 });
+
+test("Go to File returns focus when the file is already active", async ({ page }) => {
+  await installFolders(page);
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 3 files in Alpha/)).toBeVisible();
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("readme.txt");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme");
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("readme.txt");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Switched to Alpha/readme.txt.")).toBeVisible();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" focused");
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme focused");
+});
+
+test("Save As detaches the tab from the original workspace path", async ({ page }) => {
+  await installFolders(page);
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => ({
+      name: "copy.txt",
+      getFile: async () => new File(["unused"], "copy.txt"),
+      createWritable: async () => ({ write: async () => undefined, close: async () => undefined }),
+    });
+  });
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 3 files in Alpha/)).toBeVisible();
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("readme.txt");
+  await page.keyboard.press("Enter");
+  await page.locator(".cm-content").press("End");
+  await page.locator(".cm-content").pressSequentially(" changed");
+  await page.keyboard.press("Control+Shift+S");
+  await expect(page.getByText("Saved directly to copy.txt.", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("readme.txt");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Opened Alpha/readme.txt.", { exact: true })).toBeVisible();
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme");
+  await page.getByRole("tab", { name: /copy.txt/ }).click();
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme changed");
+});
