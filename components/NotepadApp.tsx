@@ -14,7 +14,8 @@ import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
 import { textFromBytes, type ContentFileRef, type ContentHit, type ContentRead } from "@/lib/content-search";
 import type { QuickOpenEntry } from "@/lib/quick-open";
-import { isRepeatableShortcut, keyContext, parseGoto, shortcutFromKey, type ShortcutId } from "@/lib/shortcuts";
+import { addShortcutBinding, applyShortcutOverrides, assignBindingCombo, assignBindingCommand, assignmentNotice, captureShortcut, chordFollowUp, chordPrompt, defaultBindings, diffShortcutOverrides, isRepeatableShortcut, keyContext, loadShortcutOverrides, parseGoto, primaryShortcut, resetBinding, SHORTCUT_STORAGE_KEY, shortcutFromKey, type ShortcutBinding, type ShortcutDecision, type ShortcutId, type ShortcutOverride } from "@/lib/shortcuts";
+import ShortcutManager from "@/components/ShortcutManager";
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
 import OutlinePanel from "@/components/OutlinePanel";
@@ -95,6 +96,7 @@ export default function NotepadApp() {
   const closedRef = useRef<ClosedDocument[]>([]);
   const editorFontRef = useRef(EDITOR_FONT_DEFAULT);
   const chordRef = useRef(false);
+  const chordLeaderRef = useRef("k");
   const chordTimerRef = useRef<number | null>(null);
   const [version, setVersion] = useState(0);
   const [activeId, setActiveId] = useState("");
@@ -121,6 +123,11 @@ export default function NotepadApp() {
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
   const [editorFont, setEditorFont] = useState(EDITOR_FONT_DEFAULT);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [shortcutNotice, setShortcutNotice] = useState("");
+  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverride[]>([]);
+  const shortcutBindings = useMemo(() => applyShortcutOverrides(shortcutOverrides), [shortcutOverrides]);
 
   const active = documentsRef.current.find((document) => document.id === activeId);
 
@@ -992,6 +999,17 @@ export default function NotepadApp() {
     chordTimerRef.current = null;
   }, []);
 
+  const commitShortcutBindings = (next: readonly ShortcutBinding[]) => {
+    const overrides = diffShortcutOverrides(next);
+    setShortcutOverrides(overrides);
+    try {
+      if (overrides.length) localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(overrides));
+      else localStorage.removeItem(SHORTCUT_STORAGE_KEY);
+    } catch {
+      setMessage("Shortcut changes could not be saved in this browser.");
+    }
+  };
+
   const toggleTerminalPanel = () => {
     const next = !terminalOpenRef.current;
     terminalOpenRef.current = next;
@@ -1003,6 +1021,57 @@ export default function NotepadApp() {
     if (event.isComposing) return;
     const context = keyContext(event.target);
     const mod = event.ctrlKey || event.metaKey;
+    const press = {
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      ...context,
+    };
+
+    if (recordingId) {
+      event.preventDefault();
+      event.stopPropagation();
+      const captured = captureShortcut(press);
+      if (captured.type === "ignore") {
+        if (!["Control", "Shift", "Alt", "Meta"].includes(event.key)) setShortcutNotice("Add Ctrl or Alt, or use a function key.");
+        return;
+      }
+      if (captured.type === "cancel") {
+        setRecordingId(null);
+        return;
+      }
+      if (captured.type === "reserved") {
+        setShortcutNotice(captured.message);
+        setRecordingId(null);
+        return;
+      }
+      const combo = captured.type === "clear" ? null : captured.combo;
+      const result = assignBindingCombo(shortcutBindings, recordingId, combo);
+      commitShortcutBindings(result.bindings);
+      const binding = result.bindings.find((item) => item.id === recordingId);
+      if (binding) setShortcutNotice(assignmentNotice(binding, result.cleared));
+      setRecordingId(null);
+      return;
+    }
+
+    if (shortcutsOpen) {
+      if (event.key === "Escape" && !mod && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        setRecordingId(null);
+        setShortcutsOpen(false);
+        viewRef.current?.focus();
+        return;
+      }
+      const openDecision = shortcutFromKey(press, shortcutBindings);
+      if (openDecision?.prevent) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
 
     if (gitOpen) {
       if (event.key === "Escape" && !mod && !event.altKey) {
@@ -1012,14 +1081,7 @@ export default function NotepadApp() {
         viewRef.current?.focus();
         return;
       }
-      const decision = shortcutFromKey({
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        ...context,
-      });
+      const decision = shortcutFromKey(press, shortcutBindings);
       if (decision?.prevent) {
         event.preventDefault();
         event.stopPropagation();
@@ -1049,28 +1111,19 @@ export default function NotepadApp() {
       return;
     }
 
+    let decision: ShortcutDecision | null = null;
     if (chordRef.current) {
+      const leader = chordLeaderRef.current;
       clearChord();
-      if (event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        event.stopPropagation();
-        void saveAll();
-        return;
-      }
-      if (event.key === "Escape") {
+      const follow = chordFollowUp(press, leader, shortcutBindings);
+      if (follow) decision = follow;
+      else if (event.key === "Escape") {
         event.preventDefault();
         return;
       }
     }
 
-    const decision = shortcutFromKey({
-      key: event.key,
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      altKey: event.altKey,
-      shiftKey: event.shiftKey,
-      ...context,
-    });
+    if (!decision) decision = shortcutFromKey(press, shortcutBindings);
     if (!decision) return;
     if (decision.id === "terminalPassthrough") {
       if (decision.prevent) event.preventDefault();
@@ -1145,10 +1198,12 @@ export default function NotepadApp() {
       formatJson: () => applyJson("format"),
       chord: () => {
         chordRef.current = true;
+        chordLeaderRef.current = event.key.toLowerCase();
         if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
         chordTimerRef.current = window.setTimeout(() => { chordRef.current = false; }, 1600);
-        setMessage("Ctrl+K — press S to save all open files.");
+        setMessage(chordPrompt(shortcutBindings, event.key));
       },
+      build: () => setMessage("Build command ran."),
       toggleTerminal: () => toggleTerminalPanel(),
       suppress: () => {
         const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
@@ -1160,6 +1215,13 @@ export default function NotepadApp() {
     commands[decision.id]?.();
     if (decision.id !== "find" && decision.id !== "replace" && decision.id !== "goto" && decision.id !== "quickOpen" && decision.id !== "chord") setMenu(null);
   };
+
+  useEffect(() => {
+    try {
+      const stored = loadShortcutOverrides(localStorage.getItem(SHORTCUT_STORAGE_KEY));
+      if (stored.length) setShortcutOverrides(stored);
+    } catch { /* storage unavailable */ }
+  }, []);
 
   useEffect(() => {
     try {
@@ -1211,36 +1273,36 @@ export default function NotepadApp() {
         <div className="titlebar"><span className="app-mark">N++</span><strong>{active?.dirty ? "• " : ""}{active?.name ?? "Notepad Web"}</strong><span className="local-badge">Local-first</span></div>
         <nav className="menubar" aria-label="Application menu">
           {menuButton("File", <>
-            {item("New", () => addDocument(), "Ctrl+N")}
-            {item("Open…", () => void openFiles(), "Ctrl+O")}
-            {item("Open Folder…", () => void openFolder(), "Ctrl+Shift+O")}
-            {item("Go to File…", () => { setQuickOpenWorkspace("all"); setQuickOpen(true); setMenu(null); }, "Ctrl+P")}
-            {item("Save", () => active && void saveDocument(active), "Ctrl+S")}
-            {item("Save As…", () => active && void saveDocument(active, true), "Ctrl+Shift+S")}
-            {item("Save All", () => void saveAll(), "Ctrl+K S")}
-            {item("Reopen Closed", reopenClosed, "Ctrl+Shift+T")}
-            {item("Close", () => active && requestClose(active.id), "Ctrl+W")}
+            {item("New", () => addDocument(), primaryShortcut(shortcutBindings, "new"))}
+            {item("Open…", () => void openFiles(), primaryShortcut(shortcutBindings, "open"))}
+            {item("Open Folder…", () => void openFolder(), primaryShortcut(shortcutBindings, "openFolder"))}
+            {item("Go to File…", () => { setQuickOpenWorkspace("all"); setQuickOpen(true); setMenu(null); }, primaryShortcut(shortcutBindings, "quickOpen"))}
+            {item("Save", () => active && void saveDocument(active), primaryShortcut(shortcutBindings, "save"))}
+            {item("Save As…", () => active && void saveDocument(active, true), primaryShortcut(shortcutBindings, "saveAs"))}
+            {item("Save All", () => void saveAll(), primaryShortcut(shortcutBindings, "saveAll"))}
+            {item("Reopen Closed", reopenClosed, primaryShortcut(shortcutBindings, "reopenClosed"))}
+            {item("Close", () => active && requestClose(active.id), primaryShortcut(shortcutBindings, "close"))}
           </>)}
           {menuButton("Edit", <>
-            {item("Undo", () => runEditorCommand(undo), "Ctrl+Z")}
-            {item("Redo", () => runEditorCommand(redo), "Ctrl+Y")}
-            {item("Select All", () => runEditorCommand(selectAll), "Ctrl+A")}
-            {item("Select Line", () => runEditorCommand(selectLine), "Ctrl+L")}
-            {item("Toggle Line Comment", () => runEditorCommand(toggleComment), "Ctrl+/")}
+            {item("Undo", () => runEditorCommand(undo), primaryShortcut(shortcutBindings, "undo"))}
+            {item("Redo", () => runEditorCommand(redo), primaryShortcut(shortcutBindings, "redo"))}
+            {item("Select All", () => runEditorCommand(selectAll), primaryShortcut(shortcutBindings, "selectAll"))}
+            {item("Select Line", () => runEditorCommand(selectLine), primaryShortcut(shortcutBindings, "selectLine"))}
+            {item("Toggle Line Comment", () => runEditorCommand(toggleComment), primaryShortcut(shortcutBindings, "toggleComment"))}
             {item("Indent", () => runEditorCommand(indentMore), "Tab")}
             {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
           </>)}
           {menuButton("JSON", <>
-            {item("Validate JSON", () => applyJson("validate"), "Alt+Shift+J")}
-            {item("Format JSON", () => applyJson("format"), "Alt+Shift+F")}
+            {item("Validate JSON", () => applyJson("validate"), primaryShortcut(shortcutBindings, "validateJson"))}
+            {item("Format JSON", () => applyJson("format"), primaryShortcut(shortcutBindings, "formatJson"))}
           </>)}
           {menuButton("Search", <>
-            {item("Find…", () => openFind(false), "Ctrl+F")}
-            {item("Replace…", () => openFind(true), "Ctrl+H")}
-            {item("Find in Files…", () => openContentSearch(), "Ctrl+Shift+F")}
-            {item("Find Next", () => runFind("next"), "F3")}
-            {item("Find Previous", () => runFind("previous"), "Shift+F3")}
-            {item("Go to Line…", openGoto, "Ctrl+G")}
+            {item("Find…", () => openFind(false), primaryShortcut(shortcutBindings, "find"))}
+            {item("Replace…", () => openFind(true), primaryShortcut(shortcutBindings, "replace"))}
+            {item("Find in Files…", () => openContentSearch(), primaryShortcut(shortcutBindings, "findInFiles"))}
+            {item("Find Next", () => runFind("next"), primaryShortcut(shortcutBindings, "findNext"))}
+            {item("Find Previous", () => runFind("previous"), primaryShortcut(shortcutBindings, "findPrevious"))}
+            {item("Go to Line…", openGoto, primaryShortcut(shortcutBindings, "goto"))}
           </>)}
           {menuButton("Git", <>
             {item("Open Git panel", () => openGit(), "")}
@@ -1248,8 +1310,11 @@ export default function NotepadApp() {
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
-            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, "Ctrl+J", terminalOpen)}
+            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, primaryShortcut(shortcutBindings, "toggleTerminal"), terminalOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
+          </>)}
+          {menuButton("Settings", <>
+            {item("Keyboard Shortcuts…", () => { setShortcutNotice(""); setShortcutsOpen(true); setMenu(null); })}
           </>)}
         </nav>
         <div className="toolbar" role="toolbar" aria-label="Toolbar">
@@ -1261,12 +1326,12 @@ export default function NotepadApp() {
           <button aria-label="Undo" title="Undo" onClick={() => runEditorCommand(undo)}>↶</button>
           <button aria-label="Redo" title="Redo" onClick={() => runEditorCommand(redo)}>↷</button>
           <span className="separator" />
-          <button aria-label="Go to file" title="Go to file (Ctrl+P)" onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
+          <button aria-label="Go to file" title={`Go to file (${primaryShortcut(shortcutBindings, "quickOpen") || "unbound"})`} onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
-          <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
+          <button aria-label="Find in files" title={`Find in files (${primaryShortcut(shortcutBindings, "findInFiles") || "unbound"})`} onClick={() => openContentSearch()}>≡</button>
           <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
-          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+J)" onClick={toggleTerminalPanel}>&gt;_</button>
+          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title={`Terminal (${primaryShortcut(shortcutBindings, "toggleTerminal") || "unbound"})`} onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -1290,7 +1355,7 @@ export default function NotepadApp() {
           <button type="button" onClick={() => void openFolder()}>Add folder</button>
         </div>
         <div className="workspace-list">
-          {workspaces.length === 0 && <p className="workspace-empty">Add a local folder, then press Ctrl+P to open a file or Ctrl+Shift+F to search its text.</p>}
+          {workspaces.length === 0 && <p className="workspace-empty">Add a local folder, then press {primaryShortcut(shortcutBindings, "quickOpen") || "Go to File"} to open a file or {primaryShortcut(shortcutBindings, "findInFiles") || "Find in Files"} to search its text.</p>}
           {workspaces.map((workspace) => (
             <section className="workspace-card" key={workspace.id}>
               <div className="workspace-card-title">
@@ -1403,6 +1468,46 @@ export default function NotepadApp() {
         onOpen={openContentHit}
         onClose={() => { setContentSearch(false); viewRef.current?.focus(); }}
         onOpenFolder={() => void openFolder()}
+      />}
+
+      {shortcutsOpen && <ShortcutManager
+        bindings={shortcutBindings}
+        recordingId={recordingId}
+        notice={shortcutNotice}
+        onCommand={(id, command) => {
+          const next = assignBindingCommand(shortcutBindings, id, command);
+          commitShortcutBindings(next);
+          const binding = next.find((item) => item.id === id);
+          if (binding) setShortcutNotice(assignmentNotice(binding, []));
+        }}
+        onUnbind={(id) => {
+          const result = assignBindingCombo(shortcutBindings, id, null);
+          commitShortcutBindings(result.bindings);
+          const binding = result.bindings.find((item) => item.id === id);
+          if (binding) setShortcutNotice(assignmentNotice(binding, result.cleared));
+          if (recordingId === id) setRecordingId(null);
+        }}
+        onAdd={() => {
+          const next = addShortcutBinding(shortcutBindings);
+          commitShortcutBindings(next);
+          const added = next[next.length - 1];
+          setShortcutNotice("Press a shortcut for Build.");
+          setRecordingId(added.id);
+        }}
+        onReset={(id) => {
+          const next = resetBinding(shortcutBindings, id);
+          commitShortcutBindings(next);
+          setShortcutNotice("Shortcut reset.");
+          if (recordingId === id) setRecordingId(null);
+        }}
+        onResetAll={() => {
+          commitShortcutBindings(defaultBindings);
+          setRecordingId(null);
+          setShortcutNotice("Shortcuts reset to defaults.");
+        }}
+        onStartRecording={(id) => { setShortcutNotice("Press a shortcut. Esc cancels, Backspace clears the key."); setRecordingId(id); }}
+        onCancelRecording={() => setRecordingId(null)}
+        onClose={() => { setRecordingId(null); setShortcutsOpen(false); viewRef.current?.focus(); }}
       />}
 
       {closeTarget && (() => {
