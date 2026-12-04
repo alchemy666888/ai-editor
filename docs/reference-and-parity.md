@@ -45,12 +45,12 @@ These expectations are derived from the pinned control flow above. The original 
 Run on 2026-12-04 (Asia/Hong_Kong):
 
 - `npm run typecheck` — passed.
-- `npm test` — 2 files, 6 tests passed.
-- `npm run test:e2e` — 5 Playwright Chromium tests passed through the actual CodeMirror UI.
+- `npm test` — 3 files, 12 tests passed.
+- `npm run test:e2e` — 9 Playwright Chromium tests passed through the actual CodeMirror UI, including multi-folder quick open by plain text and regular expression, focus when the file is already open, and Save As leaving the original path.
 - `npm run build` — passed; Next.js 16.5.0 compiled and prerendered `/` as static output.
 
 The direct File System Access API success, rejection, and Save As cancellation cases use browser API mocks because automated Chromium cannot grant a real OS file handle. File-input opening, download fallback, IndexedDB reload, keyboard editing, search, replacement, tabs, and undo run through the real browser implementations. Byte serialization itself is also covered without mocks by unit tests.
 
 ## Future desktop-only work
 
-Native DLL plugins and Plugin Admin, Windows shell integration, external file-change watching, multi-view/split editing, column mode, macros, printing, function lists, remote/workspace panels, full Notepad++ session format, and non-UTF-8 code pages are intentionally future work.
+Native DLL plugins and Plugin Admin, Windows shell integration, external file-change watching, multi-view/split editing, column mode, macros, printing, function lists, remote files, full Notepad++ session format, and non-UTF-8 code pages are intentionally future work. Local folder workspaces and Go to File (plain text or regular expression on the file name or relative path) are implemented in the browser.
