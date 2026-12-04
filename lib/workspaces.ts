@@ -1,7 +1,5 @@
 import type { FileSystemDirectoryHandleLike, FileSystemFileHandleLike } from "./types";
 
-export const WORKSPACE_FILE_LIMIT = 5000;
-
 const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".next", "dist", "coverage", ".turbo", ".cache", "out"]);
 
 export interface WorkspaceFile {
@@ -13,7 +11,6 @@ export interface WorkspaceFile {
 
 export interface IndexResult {
   files: WorkspaceFile[];
-  truncated: boolean;
 }
 
 type DirectoryEntry = FileSystemFileHandleLike | FileSystemDirectoryHandleLike;
@@ -35,17 +32,11 @@ async function* childrenOf(directory: FileSystemDirectoryHandleLike): AsyncGener
   }
 }
 
-export async function indexDirectory(root: FileSystemDirectoryHandleLike, maxFiles = WORKSPACE_FILE_LIMIT): Promise<IndexResult> {
+export async function indexDirectory(root: FileSystemDirectoryHandleLike): Promise<IndexResult> {
   const files: WorkspaceFile[] = [];
-  let truncated = false;
 
   async function walk(directory: FileSystemDirectoryHandleLike, prefix: string) {
-    if (truncated) return;
     for await (const entry of childrenOf(directory)) {
-      if (files.length >= maxFiles) {
-        truncated = true;
-        return;
-      }
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (isDirectory(entry)) {
         if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
@@ -60,10 +51,10 @@ export async function indexDirectory(root: FileSystemDirectoryHandleLike, maxFil
 
   await walk(root, "");
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-  return { files, truncated };
+  return { files };
 }
 
-export function filesFromLocalFolder(files: File[]): { name: string; files: WorkspaceFile[]; truncated: boolean } | null {
+export function filesFromLocalFolder(files: File[]): { name: string; files: WorkspaceFile[] } | null {
   if (!files.length) return null;
   const firstPath = files[0].webkitRelativePath || files[0].name;
   const rootName = firstPath.split(/[/\\]/)[0] || "Folder";
@@ -76,7 +67,7 @@ export function filesFromLocalFolder(files: File[]): { name: string; files: Work
     return [{ relativePath: relativeParts.join("/") || name, name, file }];
   });
   mapped.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-  return { name: rootName, files: mapped.slice(0, WORKSPACE_FILE_LIMIT), truncated: mapped.length > WORKSPACE_FILE_LIMIT };
+  return { name: rootName, files: mapped };
 }
 
 export async function directoryPermission(handle: FileSystemDirectoryHandleLike): Promise<"granted" | "prompt" | "denied" | "unknown"> {

@@ -33,7 +33,6 @@ interface Workspace {
   handle?: FileSystemDirectoryHandleLike;
   files: WorkspaceFile[];
   status: "indexing" | "ready" | "needs-access" | "unavailable";
-  truncated: boolean;
   persisted: boolean;
 }
 
@@ -356,10 +355,8 @@ export default function NotepadApp() {
     try {
       const indexed = await indexDirectory(workspace.handle);
       if (!workspacesRef.current.some((item) => item.id === workspaceId)) return null;
-      commitWorkspaces(workspacesRef.current.map((item) => item.id === workspaceId ? { ...item, files: indexed.files, truncated: indexed.truncated, status: "ready" } : item));
-      const summary = indexed.truncated
-        ? `Indexed the first ${indexed.files.length} files in ${workspace.name}.`
-        : `Indexed ${indexed.files.length} file${indexed.files.length === 1 ? "" : "s"} in ${workspace.name}.`;
+      commitWorkspaces(workspacesRef.current.map((item) => item.id === workspaceId ? { ...item, files: indexed.files, status: "ready" } : item));
+      const summary = `Indexed ${indexed.files.length} file${indexed.files.length === 1 ? "" : "s"} in ${workspace.name}.`;
       setMessage(summary);
       return summary;
     } catch (error) {
@@ -382,7 +379,7 @@ export default function NotepadApp() {
         return;
       }
     }
-    const workspace: Workspace = { id: id(), name: handle.name || "Folder", handle, files: [], status: "indexing", truncated: false, persisted };
+    const workspace: Workspace = { id: id(), name: handle.name || "Folder", handle, files: [], status: "indexing", persisted };
     const next = [...workspacesRef.current, workspace];
     commitWorkspaces(next);
     const stored = await persistWorkspaces(next);
@@ -449,7 +446,6 @@ export default function NotepadApp() {
           handle: record.handle,
           files: [],
           status: permission === "granted" ? "indexing" : permission === "unknown" ? "unavailable" : "needs-access",
-          truncated: false,
           persisted: true,
         });
       }
@@ -1085,11 +1081,9 @@ export default function NotepadApp() {
         const picked = filesFromLocalFolder(Array.from(event.target.files ?? []));
         event.target.value = "";
         if (!picked) return;
-        const workspace: Workspace = { id: id(), name: picked.name, files: picked.files, status: "ready", truncated: picked.truncated, persisted: false };
+        const workspace: Workspace = { id: id(), name: picked.name, files: picked.files, status: "ready", persisted: false };
         commitWorkspaces([...workspacesRef.current, workspace]);
-        setMessage(picked.truncated
-          ? `Opened ${picked.name} for this session and indexed the first ${picked.files.length} files. This browser cannot keep folder access after reload.`
-          : `Opened ${picked.name} for this session (${picked.files.length} files). This browser cannot keep folder access after reload.`);
+        setMessage(`Opened ${picked.name} for this session (${picked.files.length} files). This browser cannot keep folder access after reload.`);
         }} />
       </header>
 
@@ -1111,7 +1105,7 @@ export default function NotepadApp() {
                 {workspace.status === "indexing" && "Indexing…"}
                 {workspace.status === "needs-access" && "Access needed"}
                 {workspace.status === "unavailable" && "Folder access cannot be restored"}
-                {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}${workspace.truncated ? " (limit reached)" : ""}`}
+                {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}`}
               </p>
               {workspace.status === "needs-access" && workspace.handle && <button type="button" onClick={() => { void requestDirectoryAccess(workspace.handle!).then((granted) => { if (granted) void indexWorkspace(workspace.id); else setMessage(`Access to ${workspace.name} was not granted.`); }); }}>Grant access</button>}
               {workspace.status === "ready" && workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}

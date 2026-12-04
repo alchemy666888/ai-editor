@@ -55,15 +55,28 @@ function directory(name: string, children: Array<FileSystemFileHandleLike | File
 }
 
 describe("workspace indexing", () => {
-  it("walks nested folders, skips dependency directories, and reports the file limit", async () => {
+  it("walks nested folders, skips dependency directories, and indexes every remaining file", async () => {
     const root = directory("Alpha", [
       file("readme.txt"),
       directory("src", [file("app.ts"), file("util.ts")]),
       directory("node_modules", [file("index.js")]),
+      directory(".git", [file("HEAD")]),
     ]);
-    const indexed = await indexDirectory(root, 2);
-    expect(indexed.truncated).toBe(true);
-    expect(indexed.files.map((item) => item.relativePath)).toEqual(["readme.txt", "src/app.ts"]);
+    const indexed = await indexDirectory(root);
+    expect(indexed.files.map((item) => item.relativePath)).toEqual(["readme.txt", "src/app.ts", "src/util.ts"]);
+  });
+
+  it("indexes an empty folder as no files", async () => {
+    const indexed = await indexDirectory(directory("Empty", []));
+    expect(indexed.files).toEqual([]);
+  });
+
+  it("indexes every file past the former 5000-file cap and still skips dependency directories", async () => {
+    const children: Array<FileSystemFileHandleLike | FileSystemDirectoryHandleLike> = Array.from({ length: 5001 }, (_, index) => file(`f${index}.txt`));
+    children.push(directory("node_modules", [file("skip.js")]));
+    const indexed = await indexDirectory(directory("Big", children));
+    expect(indexed.files).toHaveLength(5001);
+    expect(indexed.files.some((item) => item.relativePath.includes("node_modules") || item.name === "skip.js")).toBe(false);
   });
 
   it("groups a directory input by its top folder and drops skipped directories", () => {
@@ -76,11 +89,29 @@ describe("workspace indexing", () => {
     const picked = filesFromLocalFolder([readme, skipped, nested]);
     expect(picked).toMatchObject({
       name: "Demo",
-      truncated: false,
       files: [
         { relativePath: "readme.txt", name: "readme.txt" },
         { relativePath: "src/app.ts", name: "app.ts" },
       ],
     });
+  });
+
+  it("returns null for an empty local folder selection", () => {
+    expect(filesFromLocalFolder([])).toBeNull();
+  });
+
+  it("keeps every file from a large local folder and drops skipped directories", () => {
+    const files = Array.from({ length: 5001 }, (_, index) => {
+      const entry = new File(["x"], `f${index}.txt`);
+      Object.defineProperty(entry, "webkitRelativePath", { value: `Big/f${index}.txt` });
+      return entry;
+    });
+    const skipped = new File(["x"], "index.js");
+    Object.defineProperty(skipped, "webkitRelativePath", { value: "Big/dist/index.js" });
+    files.push(skipped);
+    const picked = filesFromLocalFolder(files);
+    expect(picked?.name).toBe("Big");
+    expect(picked?.files).toHaveLength(5001);
+    expect(picked?.files.some((item) => item.relativePath.includes("dist"))).toBe(false);
   });
 });
