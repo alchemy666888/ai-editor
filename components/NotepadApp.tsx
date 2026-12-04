@@ -12,13 +12,27 @@ import { css } from "@codemirror/lang-css";
 import { decodeFile, detectLanguage, encodeDocument } from "@/lib/files";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
-import type { DocumentTab, Encoding, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
+import type { QuickOpenEntry } from "@/lib/quick-open";
+import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
+import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
+import QuickOpen from "@/components/QuickOpen";
 
 declare global {
   interface Window {
     showOpenFilePicker?: (options?: unknown) => Promise<FileSystemFileHandleLike[]>;
     showSaveFilePicker?: (options?: unknown) => Promise<FileSystemFileHandleLike>;
+    showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<FileSystemDirectoryHandleLike>;
   }
+}
+
+interface Workspace {
+  id: string;
+  name: string;
+  handle?: FileSystemDirectoryHandleLike;
+  files: WorkspaceFile[];
+  status: "indexing" | "ready" | "needs-access" | "unavailable";
+  truncated: boolean;
+  persisted: boolean;
 }
 
 const initialSearch: SearchOptions = { query: "", caseSensitive: false, wholeWord: false, regex: false, wrap: true };
@@ -48,6 +62,9 @@ export default function NotepadApp() {
   const untitledRef = useRef(1);
   const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const directoryInputRef = useRef<HTMLInputElement>(null);
+  const workspacesRef = useRef<Workspace[]>([]);
+  const persistWarningRef = useRef(false);
   const wrapCompartmentsRef = useRef(new Map<string, Compartment>());
   const [version, setVersion] = useState(0);
   const [activeId, setActiveId] = useState("");
@@ -59,6 +76,9 @@ export default function NotepadApp() {
   const [replacement, setReplacement] = useState("");
   const [message, setMessage] = useState("Ready");
   const [closeTarget, setCloseTarget] = useState<string | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickOpenWorkspace, setQuickOpenWorkspace] = useState("all");
 
   const active = documentsRef.current.find((document) => document.id === activeId);
 
@@ -135,6 +155,8 @@ export default function NotepadApp() {
       language,
       handle: input?.handle,
       pathHint: input?.pathHint,
+      workspaceId: input?.workspaceId,
+      relativePath: input?.relativePath,
       scrollTop: input?.scrollTop ?? 0,
       originalBytes: input?.originalBytes,
       notice: input?.notice,
@@ -215,7 +237,15 @@ export default function NotepadApp() {
     requestRender();
   }, [requestRender]);
 
-  const loadFile = useCallback(async (file: File, handle?: FileSystemFileHandleLike) => {
+  const loadFile = useCallback(async (file: File, handle?: FileSystemFileHandleLike, origin?: { workspaceId: string; relativePath: string; pathHint: string }) => {
+    if (origin) {
+      const existing = documentsRef.current.find((item) => item.workspaceId === origin.workspaceId && item.relativePath === origin.relativePath);
+      if (existing) {
+        switchDocument(existing.id);
+        setMessage(`Switched to ${origin.pathHint}.`);
+        return existing;
+      }
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     const decoded = decodeFile(bytes);
     const document = addDocument({
@@ -228,12 +258,15 @@ export default function NotepadApp() {
       lineEnding: decoded.lineEnding,
       language: detectLanguage(file.name),
       handle,
+      pathHint: origin?.pathHint,
+      workspaceId: origin?.workspaceId,
+      relativePath: origin?.relativePath,
       originalBytes: bytes,
       notice: decoded.notice,
     });
-    setMessage(decoded.notice ?? `${file.name} opened from this device.`);
+    setMessage(decoded.notice ?? (origin ? `Opened ${origin.pathHint}.` : `${file.name} opened from this device.`));
     return document;
-  }, [addDocument]);
+  }, [addDocument, switchDocument]);
 
   const openFiles = useCallback(async () => {
     setMenu(null);
@@ -248,6 +281,141 @@ export default function NotepadApp() {
     }
     fileInputRef.current?.click();
   }, [loadFile]);
+
+  const commitWorkspaces = useCallback((next: Workspace[]) => {
+    workspacesRef.current = next;
+    setWorkspaces(next);
+  }, []);
+
+  const persistWorkspaces = useCallback(async (list: Workspace[]) => {
+    const records = [];
+    for (const workspace of list) {
+      if (!workspace.handle || !workspace.persisted) continue;
+      try {
+        structuredClone(workspace.handle);
+      } catch {
+        return false;
+      }
+      records.push({ id: workspace.id, name: workspace.name, handle: workspace.handle });
+    }
+    try {
+      await saveWorkspaceRecords(records);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const indexWorkspace = useCallback(async (workspaceId: string) => {
+    const workspace = workspacesRef.current.find((item) => item.id === workspaceId);
+    if (!workspace?.handle) return null;
+    commitWorkspaces(workspacesRef.current.map((item) => item.id === workspaceId ? { ...item, status: "indexing" } : item));
+    try {
+      const indexed = await indexDirectory(workspace.handle);
+      if (!workspacesRef.current.some((item) => item.id === workspaceId)) return null;
+      commitWorkspaces(workspacesRef.current.map((item) => item.id === workspaceId ? { ...item, files: indexed.files, truncated: indexed.truncated, status: "ready" } : item));
+      const summary = indexed.truncated
+        ? `Indexed the first ${indexed.files.length} files in ${workspace.name}.`
+        : `Indexed ${indexed.files.length} file${indexed.files.length === 1 ? "" : "s"} in ${workspace.name}.`;
+      setMessage(summary);
+      return summary;
+    } catch (error) {
+      if (!workspacesRef.current.some((item) => item.id === workspaceId)) return null;
+      commitWorkspaces(workspacesRef.current.map((item) => item.id === workspaceId ? { ...item, status: "unavailable", files: [] } : item));
+      setMessage(`Could not read ${workspace.name}: ${errorMessage(error)}`);
+      return null;
+    }
+  }, [commitWorkspaces]);
+
+  const addDirectoryWorkspace = useCallback(async (handle: FileSystemDirectoryHandleLike, persisted: boolean) => {
+    for (const existing of workspacesRef.current) {
+      if (!existing.handle?.isSameEntry) continue;
+      if (await existing.handle.isSameEntry(handle)) {
+        setMessage(`${existing.name} is already an open workspace.`);
+        if (existing.status === "needs-access") {
+          const granted = await requestDirectoryAccess(existing.handle);
+          if (granted) await indexWorkspace(existing.id);
+        }
+        return;
+      }
+    }
+    const workspace: Workspace = { id: id(), name: handle.name || "Folder", handle, files: [], status: "indexing", truncated: false, persisted };
+    const next = [...workspacesRef.current, workspace];
+    commitWorkspaces(next);
+    const stored = await persistWorkspaces(next);
+    const summary = await indexWorkspace(workspace.id);
+    if (!stored && summary && !persistWarningRef.current) {
+      persistWarningRef.current = true;
+      setMessage(`${summary} Folder access stays in this session only.`);
+    }
+  }, [commitWorkspaces, indexWorkspace, persistWorkspaces]);
+
+  const openFolder = useCallback(async () => {
+    setMenu(null);
+    setQuickOpen(false);
+    if (window.showDirectoryPicker) {
+      try {
+        let handle: FileSystemDirectoryHandleLike;
+        try {
+          handle = await window.showDirectoryPicker({ mode: "readwrite" });
+        } catch (error) {
+          if ((error as DOMException)?.name === "AbortError") return;
+          handle = await window.showDirectoryPicker({ mode: "read" });
+        }
+        await addDirectoryWorkspace(handle, true);
+      } catch (error) {
+        if ((error as DOMException)?.name !== "AbortError") setMessage(`Open folder failed: ${errorMessage(error)}`);
+      }
+      return;
+    }
+    directoryInputRef.current?.click();
+  }, [addDirectoryWorkspace]);
+
+  const openQuickFile = useCallback(async (entry: QuickOpenEntry) => {
+    const workspace = workspacesRef.current.find((item) => item.id === entry.workspaceId);
+    const file = workspace?.files.find((item) => item.relativePath === entry.relativePath);
+    setQuickOpen(false);
+    if (!workspace || !file) {
+      setMessage("That file is no longer in the workspace index.");
+      return;
+    }
+    try {
+      const blob = file.file ?? await file.handle?.getFile();
+      if (!blob) {
+        setMessage(`Could not read ${entry.relativePath}.`);
+        return;
+      }
+      await loadFile(blob, file.handle, { workspaceId: workspace.id, relativePath: file.relativePath, pathHint: `${workspace.name}/${file.relativePath}` });
+    } catch (error) {
+      setMessage(`Open failed: ${errorMessage(error)}`);
+    }
+  }, [loadFile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadWorkspaceRecords().then(async (records) => {
+      if (cancelled || !records.length) return;
+      const restored: Workspace[] = [];
+      for (const record of records) {
+        const permission = await directoryPermission(record.handle);
+        restored.push({
+          id: record.id,
+          name: record.name,
+          handle: record.handle,
+          files: [],
+          status: permission === "granted" ? "indexing" : permission === "unknown" ? "unavailable" : "needs-access",
+          truncated: false,
+          persisted: true,
+        });
+      }
+      if (cancelled) return;
+      commitWorkspaces(restored);
+      for (const workspace of restored) {
+        if (workspace.status === "indexing") await indexWorkspace(workspace.id);
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [commitWorkspaces, indexWorkspace]);
 
   const chooseFidelity = useCallback((document: DocumentTab): { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> } | null => {
     let encoding: Exclude<Encoding, "Unsupported"> = document.encoding === "UTF-8 BOM" ? "UTF-8 BOM" : "UTF-8";
@@ -429,7 +597,9 @@ export default function NotepadApp() {
       if (!modifier) return;
       const key = event.key.toLowerCase();
       if (key === "n") { event.preventDefault(); addDocument(); }
+      else if (key === "o" && event.shiftKey) { event.preventDefault(); void openFolder(); }
       else if (key === "o") { event.preventDefault(); void openFiles(); }
+      else if (key === "p") { event.preventDefault(); setQuickOpenWorkspace("all"); setQuickOpen((open) => !open); }
       else if (key === "s") { event.preventDefault(); if (active) void saveDocument(active, event.shiftKey); }
       else if (key === "f") { event.preventDefault(); setSearchOpen(true); }
       else if (key === "h") { event.preventDefault(); setSearchOpen(true); }
@@ -438,7 +608,7 @@ export default function NotepadApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, addDocument, openFiles, requestClose, runFind, saveDocument]);
+  }, [active, addDocument, openFiles, openFolder, requestClose, runFind, saveDocument]);
 
   const selection = active?.state.selection.main;
   const line = active && selection ? active.state.doc.lineAt(selection.head) : null;
@@ -463,6 +633,8 @@ export default function NotepadApp() {
           {menuButton("File", <>
             {item("New", () => addDocument(), "Ctrl+N")}
             {item("Open…", () => void openFiles(), "Ctrl+O")}
+            {item("Open Folder…", () => void openFolder(), "Ctrl+Shift+O")}
+            {item("Go to File…", () => { setQuickOpenWorkspace("all"); setQuickOpen(true); setMenu(null); }, "Ctrl+P")}
             {item("Save", () => active && void saveDocument(active), "Ctrl+S")}
             {item("Save As…", () => active && void saveDocument(active, true), "Ctrl+Shift+S")}
             {item("Close", () => active && requestClose(active.id), "Ctrl+W")}
@@ -484,22 +656,61 @@ export default function NotepadApp() {
         <div className="toolbar" aria-label="Toolbar">
           <button aria-label="New document" title="New" onClick={() => addDocument()}>＋</button>
           <button aria-label="Open files" title="Open" onClick={() => void openFiles()}>▱</button>
+          <button aria-label="Open folder" title="Open folder" onClick={() => void openFolder()}>▦</button>
           <button aria-label="Save document" title="Save" onClick={() => active && void saveDocument(active)}>▣</button>
           <span className="separator" />
           <button aria-label="Undo" title="Undo" onClick={() => runEditorCommand(undo)}>↶</button>
           <button aria-label="Redo" title="Redo" onClick={() => runEditorCommand(redo)}>↷</button>
           <span className="separator" />
+          <button aria-label="Go to file" title="Go to file (Ctrl+P)" onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
         </div>
+        <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          void Promise.all(files.map((file) => loadFile(file)));
+          event.target.value = "";
+        }} />
+        <input ref={directoryInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple webkitdirectory="" onChange={(event) => {
+        const picked = filesFromLocalFolder(Array.from(event.target.files ?? []));
+        event.target.value = "";
+        if (!picked) return;
+        const workspace: Workspace = { id: id(), name: picked.name, files: picked.files, status: "ready", truncated: picked.truncated, persisted: false };
+        commitWorkspaces([...workspacesRef.current, workspace]);
+        setMessage(picked.truncated
+          ? `Opened ${picked.name} for this session and indexed the first ${picked.files.length} files. This browser cannot keep folder access after reload.`
+          : `Opened ${picked.name} for this session (${picked.files.length} files). This browser cannot keep folder access after reload.`);
+        }} />
       </header>
 
-      <input ref={fileInputRef} className="sr-only" type="file" multiple onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        void Promise.all(files.map((file) => loadFile(file)));
-        event.target.value = "";
-      }} />
-
+      <div className="workspace-body">
+      <aside className="workspace-sidebar" aria-label="Workspaces">
+        <div className="workspace-heading">
+          <strong>Workspaces</strong>
+          <button type="button" onClick={() => void openFolder()}>Add folder</button>
+        </div>
+        <div className="workspace-list">
+          {workspaces.length === 0 && <p className="workspace-empty">Add a local folder, then press Ctrl+P to open a file by name or path.</p>}
+          {workspaces.map((workspace) => (
+            <section className="workspace-card" key={workspace.id}>
+              <div className="workspace-card-title">
+                <strong title={workspace.name}>{workspace.name}</strong>
+                <button type="button" aria-label={`Remove ${workspace.name}`} onClick={() => { const next = workspacesRef.current.filter((item) => item.id !== workspace.id); commitWorkspaces(next); void persistWorkspaces(next); }}>×</button>
+              </div>
+              <p>
+                {workspace.status === "indexing" && "Indexing…"}
+                {workspace.status === "needs-access" && "Access needed"}
+                {workspace.status === "unavailable" && "Folder access cannot be restored"}
+                {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}${workspace.truncated ? " (limit reached)" : ""}`}
+              </p>
+              {workspace.status === "needs-access" && workspace.handle && <button type="button" onClick={() => { void requestDirectoryAccess(workspace.handle!).then((granted) => { if (granted) void indexWorkspace(workspace.id); else setMessage(`Access to ${workspace.name} was not granted.`); }); }}>Grant access</button>}
+              {workspace.status === "ready" && workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
+              {workspace.status === "ready" && <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); }}>Search files</button>}
+            </section>
+          ))}
+        </div>
+      </aside>
+      <div className="document-column">
       <div className="tabs" role="tablist" aria-label="Open documents">
         {documentsRef.current.map((document) => (
           <div className={`tab ${document.id === activeId ? "selected" : ""}`} role="tab" tabIndex={document.id === activeId ? 0 : -1} aria-selected={document.id === activeId} key={document.id} onClick={() => switchDocument(document.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); switchDocument(document.id); } }}>
@@ -534,6 +745,8 @@ export default function NotepadApp() {
       </section>}
 
       <div ref={hostRef} className="editor-host" aria-label="Document editor" />
+      </div>
+      </div>
 
       <footer className="statusbar">
         <span className="message">{message}</span>
@@ -543,6 +756,15 @@ export default function NotepadApp() {
         <span>{active?.encoding ?? "UTF-8"}</span>
         <span>{active?.lineEnding ?? "LF"}</span>
       </footer>
+
+      {quickOpen && <QuickOpen
+        entries={workspaces.flatMap((workspace) => workspace.files.map((file) => ({ workspaceId: workspace.id, workspaceName: workspace.name, relativePath: file.relativePath, name: file.name })))}
+        workspaces={workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+        initialWorkspaceId={quickOpenWorkspace}
+        onOpen={(entry) => void openQuickFile(entry)}
+        onClose={() => { setQuickOpen(false); viewRef.current?.focus(); }}
+        onOpenFolder={() => void openFolder()}
+      />}
 
       {closeTarget && (() => {
         const target = documentsRef.current.find((document) => document.id === closeTarget);

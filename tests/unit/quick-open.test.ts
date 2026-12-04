@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { matchQuickOpen, type QuickOpenEntry } from "../../lib/quick-open";
+import { filesFromLocalFolder, indexDirectory } from "../../lib/workspaces";
+import type { FileSystemDirectoryHandleLike, FileSystemFileHandleLike } from "../../lib/types";
+
+const entries: QuickOpenEntry[] = [
+  { workspaceId: "a", workspaceName: "Alpha", relativePath: "app.ts", name: "app.ts" },
+  { workspaceId: "a", workspaceName: "Alpha", relativePath: "src/app.ts", name: "app.ts" },
+  { workspaceId: "a", workspaceName: "Alpha", relativePath: "src/util.ts", name: "util.ts" },
+  { workspaceId: "b", workspaceName: "Beta", relativePath: "notes/beta.txt", name: "beta.txt" },
+];
+
+describe("quick open matching", () => {
+  it("ranks an exact file name ahead of the same name nested in a path", () => {
+    const result = matchQuickOpen(entries, { query: "app.ts", regex: false, caseSensitive: false });
+    expect(result.matches.map((match) => match.relativePath)).toEqual(["app.ts", "src/app.ts"]);
+    expect(result.total).toBe(2);
+  });
+
+  it("matches a plain path with either slash style and can ignore case", () => {
+    expect(matchQuickOpen(entries, { query: "src\\util.ts", regex: false, caseSensitive: false }).matches.map((match) => match.relativePath)).toEqual(["src/util.ts"]);
+    expect(matchQuickOpen(entries, { query: "BETA.TXT", regex: false, caseSensitive: false }).matches.map((match) => match.name)).toEqual(["beta.txt"]);
+    expect(matchQuickOpen(entries, { query: "BETA.TXT", regex: false, caseSensitive: true }).matches).toEqual([]);
+  });
+
+  it("matches a regular expression against the file name or the relative path", () => {
+    const byName = matchQuickOpen(entries, { query: "^util\\.ts$", regex: true, caseSensitive: false });
+    expect(byName.matches.map((match) => match.relativePath)).toEqual(["src/util.ts"]);
+    const byPath = matchQuickOpen(entries, { query: "^notes/beta\\.txt$", regex: true, caseSensitive: true });
+    expect(byPath.matches.map((match) => match.workspaceName)).toEqual(["Beta"]);
+    expect(matchQuickOpen(entries, { query: "(", regex: true, caseSensitive: false }).error).toMatch(/unterminated/i);
+  });
+
+  it("limits results and can stay inside one workspace", () => {
+    const limited = matchQuickOpen(entries, { query: "", regex: false, caseSensitive: false }, 2);
+    expect(limited.matches).toHaveLength(2);
+    expect(limited.total).toBe(entries.length);
+    const scoped = matchQuickOpen(entries, { query: "app.ts", regex: false, caseSensitive: false, workspaceId: "b" });
+    expect(scoped.matches).toEqual([]);
+  });
+});
+
+function file(name: string): FileSystemFileHandleLike {
+  return { kind: "file", name, getFile: async () => new File([name], name), createWritable: async () => ({ write: async () => undefined, close: async () => undefined }) };
+}
+
+function directory(name: string, children: Array<FileSystemFileHandleLike | FileSystemDirectoryHandleLike>): FileSystemDirectoryHandleLike {
+  return {
+    kind: "directory",
+    name,
+    values: async function* values() {
+      yield* children;
+    },
+  };
+}
+
+describe("workspace indexing", () => {
+  it("walks nested folders, skips dependency directories, and reports the file limit", async () => {
+    const root = directory("Alpha", [
+      file("readme.txt"),
+      directory("src", [file("app.ts"), file("util.ts")]),
+      directory("node_modules", [file("index.js")]),
+    ]);
+    const indexed = await indexDirectory(root, 2);
+    expect(indexed.truncated).toBe(true);
+    expect(indexed.files.map((item) => item.relativePath)).toEqual(["readme.txt", "src/app.ts"]);
+  });
+
+  it("groups a directory input by its top folder and drops skipped directories", () => {
+    const readme = new File(["hi"], "readme.txt");
+    Object.defineProperty(readme, "webkitRelativePath", { value: "Demo/readme.txt" });
+    const skipped = new File(["x"], "index.js");
+    Object.defineProperty(skipped, "webkitRelativePath", { value: "Demo/node_modules/pkg/index.js" });
+    const nested = new File(["ts"], "app.ts");
+    Object.defineProperty(nested, "webkitRelativePath", { value: "Demo\\src\\app.ts" });
+    const picked = filesFromLocalFolder([readme, skipped, nested]);
+    expect(picked).toMatchObject({
+      name: "Demo",
+      truncated: false,
+      files: [
+        { relativePath: "readme.txt", name: "readme.txt" },
+        { relativePath: "src/app.ts", name: "app.ts" },
+      ],
+    });
+  });
+});

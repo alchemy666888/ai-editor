@@ -1,0 +1,116 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function installFolders(page: Page) {
+  await page.evaluate(() => {
+    function makeFile(name: string, text: string) {
+      const data = new TextEncoder().encode(text);
+      return {
+        kind: "file" as const,
+        name,
+        getFile: async () => new File([data], name, { type: "text/plain" }),
+        createWritable: async () => ({ write: async () => undefined, close: async () => undefined }),
+      };
+    }
+    function makeDir(name: string, entries: unknown[]) {
+      return {
+        kind: "directory" as const,
+        name,
+        values: async function* values() {
+          for (const entry of entries) yield entry;
+        },
+        queryPermission: async () => "granted" as PermissionState,
+        requestPermission: async () => "granted" as PermissionState,
+      };
+    }
+    const alpha = makeDir("Alpha", [
+      makeFile("readme.txt", "alpha readme"),
+      makeDir("src", [makeFile("app.ts", "alpha app"), makeFile("util.ts", "alpha util")]),
+      makeDir("node_modules", [makeFile("index.js", "skip me")]),
+    ]);
+    const beta = makeDir("Beta", [
+      makeDir("notes", [makeFile("beta.txt", "beta note")]),
+      makeDir("src", [makeFile("app.ts", "beta app")]),
+    ]);
+    let calls = 0;
+    window.showDirectoryPicker = async () => {
+      calls += 1;
+      return (calls === 1 ? alpha : beta) as unknown as Awaited<ReturnType<NonNullable<typeof window.showDirectoryPicker>>>;
+    };
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    delete window.showOpenFilePicker;
+    delete window.showSaveFilePicker;
+  });
+  await page.goto("/");
+  await expect(page.locator(".cm-editor")).toBeVisible();
+});
+
+test("multiple local folders open by plain name, path, and regular expression", async ({ page }) => {
+  await installFolders(page);
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 3 files in Alpha/)).toBeVisible();
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 2 files in Beta/)).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Workspaces" }).getByText("Alpha", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Workspaces" }).getByText("Beta", { exact: true })).toBeVisible();
+
+  await page.keyboard.press("Control+p");
+  const query = page.getByRole("dialog", { name: "Go to file" }).getByLabel("File name or path");
+  await query.fill("beta.txt");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("beta note");
+
+  const matches = page.getByRole("listbox", { name: "Matching files" }).getByRole("option");
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("src/app.ts");
+  await expect(matches).toHaveCount(2);
+  await matches.filter({ hasText: "Beta/src/app.ts" }).click();
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("beta app");
+
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("Regular expression").check();
+  await page.getByLabel("File name or path").fill("^notes/beta\\.txt$");
+  await expect(matches).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("beta note");
+
+  await page.locator(".cm-content").press("End");
+  await page.locator(".cm-content").pressSequentially(" edited");
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("beta.txt");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Switched to Beta/notes/beta.txt.")).toBeVisible();
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("beta note edited");
+
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("Regular expression").check();
+  await page.getByLabel("File name or path").fill("(");
+  await expect(page.getByRole("dialog", { name: "Go to file" }).getByRole("alert")).toContainText("Invalid regular expression");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Remove Alpha" }).click();
+  await page.keyboard.press("Control+p");
+  await page.getByLabel("File name or path").fill("app.ts");
+  await expect(matches).toHaveCount(1);
+  await expect(matches).toContainText("Beta/src/app.ts");
+});
+
+test("quick open fits a narrow viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installFolders(page);
+  await page.getByRole("button", { name: "Add folder" }).click();
+  await expect(page.getByText(/Indexed 3 files in Alpha/)).toBeVisible();
+  await expect(page.locator(".cm-editor")).toBeVisible();
+  await page.getByRole("button", { name: "Search files" }).click();
+  const dialog = page.getByRole("dialog", { name: "Go to file" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Workspace filter")).toHaveValue(/.+/);
+  await dialog.getByLabel("File name or path").fill("util.ts");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha util");
+  const editor = await page.locator(".cm-editor").boundingBox();
+  expect(editor && editor.height).toBeGreaterThan(80);
+});
