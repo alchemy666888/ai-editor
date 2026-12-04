@@ -33,6 +33,8 @@ npm run test:e2e
 - Direct local writes through the File System Access API, with file-input open and download export fallbacks. Status text distinguishes a direct write from an export.
 - UTF-8 with/without BOM and uniform LF/CRLF preservation. Mixed endings and invalid UTF-8 require an explicit conversion decision before overwrite.
 - IndexedDB recovery of open tabs and dirty drafts after reload. A recovered badge is distinct from a successful disk save.
+- Several local folders can be open as workspaces at once. Chromium keeps folder access for the next visit; other browsers open a folder for the current session.
+- Ctrl+P (Go to File) opens a file by typing its name or relative path as plain text, or as a JavaScript regular expression matched against the name or the path.
 
 All document content remains on the device. There is no application server storage or telemetry.
 
@@ -46,4 +48,4 @@ See [the reference and parity report](docs/reference-and-parity.md) and [retaine
 
 Chromium browsers support direct file handles. Other browsers use `<input type=file>` to open and a download to export. A downloaded copy cannot be proven written by the page, so the UI labels it as an export. Browser handles are intentionally not serialized into recovery; after reload, re-grant access or use Save As.
 
-The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes column editing, macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, shell integration, and Notepad++'s broader encoding/code-page set.
+The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes column editing, macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, shell integration, and Notepad++'s broader encoding/code-page set. Workspace search skips `node_modules`, `.git`, and common build folders, and indexes at most 5,000 files per folder.

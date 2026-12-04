@@ -9,6 +9,7 @@ export type ShortcutId =
   | "goto"
   | "new"
   | "open"
+  | "openFolder"
   | "quickOpen"
   | "close"
   | "reopenClosed"
@@ -93,7 +94,8 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
   if (lower === "p" && !shift) return handled("quickOpen");
   if (lower === "g" && !shift) return handled("goto");
   if (lower === "g" && shift) return handled("findPrevious");
-  if (lower === "o" && !shift) return handled("open");
+  if (lower === "o" && shift) return handled("openFolder");
+  if (lower === "o") return handled("open");
   if (lower === "n" && !shift) return handled("new");
   if (lower === "n" && shift) return handled("suppress");
   if (lower === "w" && !shift) return handled("close");

@@ -16,6 +16,7 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "f", metaKey: true }).id).toBe("find");
     expect(shortcut({ key: "h", ctrlKey: true }).id).toBe("replace");
     expect(shortcut({ key: "p", ctrlKey: true }).id).toBe("quickOpen");
+    expect(shortcut({ key: "o", ctrlKey: true, shiftKey: true }).id).toBe("openFolder");
     expect(shortcut({ key: "g", ctrlKey: true }).id).toBe("goto");
     expect(shortcut({ key: "F3" }).id).toBe("findNext");
     expect(shortcut({ key: "F3", shiftKey: true }).id).toBe("findPrevious");

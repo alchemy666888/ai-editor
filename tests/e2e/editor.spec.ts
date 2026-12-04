@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function openFallback(page: Page, files: { name: string; text: string }[]) {
-  await page.locator('input[type="file"]').setInputFiles(files.map((file) => ({ name: file.name, mimeType: "text/plain", buffer: Buffer.from(file.text) })));
+  await page.locator('input[type="file"]:not([webkitdirectory])').setInputFiles(files.map((file) => ({ name: file.name, mimeType: "text/plain", buffer: Buffer.from(file.text) })));
 }
 
 async function editorText(page: Page) {
@@ -117,7 +117,7 @@ test("editor shortcuts replace the browser ones and auto-save writes a saved fil
   await page.locator(".cm-content").press("F3");
   await expect(page.getByText("Selected [0, 3).", { exact: true })).toBeVisible();
   await page.locator(".cm-content").press("Control+p");
-  await expect(page.getByRole("dialog", { name: "Quick open" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Go to file" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator(".cm-content").press("Control+g");
   await expect(page.getByLabel("Go to line")).toBeFocused();
