@@ -31,6 +31,11 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "Tab", ctrlKey: true, shiftKey: true }).id).toBe("previousTab");
     expect(shortcut({ key: "PageDown", ctrlKey: true }).id).toBe("nextTab");
     expect(shortcut({ key: "PageUp", ctrlKey: true }).id).toBe("previousTab");
+    expect(shortcut({ key: "`", ctrlKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "`", metaKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", altKey: true, shiftKey: true, inEditor: true }).id).toBe("validateJson");
+    expect(shortcut({ key: "F", altKey: true, shiftKey: true }).id).toBe("formatJson");
+    expect(shortcutFromKey({ key: "f", altKey: true, shiftKey: true, inField: true })).toBeNull();
   });
 
   it("leaves native editing keys to the focused field or the editor", () => {
@@ -46,6 +51,10 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "ArrowUp", altKey: true }).id).toBe("moveLineUp");
     expect(shortcutFromKey({ key: "i", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, altKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "a", inTerminal: true })).toBeNull();
+    expect(shortcutFromKey({ key: "v", ctrlKey: true, inTerminal: true })).toBeNull();
+    expect(shortcutFromKey({ key: "s", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
+    expect(shortcut({ key: "`", ctrlKey: true, inTerminal: true }).id).toBe("toggleTerminal");
   });
 
   it("parses go-to-line text and filters open names", () => {

@@ -34,8 +34,12 @@ export type ShortcutId =
   | "zoomIn"
   | "zoomOut"
   | "zoomReset"
+  | "validateJson"
+  | "formatJson"
   | "chord"
-  | "suppress";
+  | "suppress"
+  | "toggleTerminal"
+  | "terminalPassthrough";
 
 export interface KeyPress {
   key: string;
@@ -45,6 +49,7 @@ export interface KeyPress {
   shiftKey?: boolean;
   inField?: boolean;
   inEditor?: boolean;
+  inTerminal?: boolean;
 }
 
 export interface ShortcutDecision {
@@ -55,11 +60,12 @@ export interface ShortcutDecision {
 
 const handled = (id: ShortcutId): ShortcutDecision => ({ id, prevent: true, stop: true });
 
-export function keyContext(target: EventTarget | null): { inField: boolean; inEditor: boolean } {
-  if (typeof Element === "undefined" || !(target instanceof Element)) return { inField: false, inEditor: false };
-  if (target.closest(".cm-editor")) return { inField: false, inEditor: true };
-  if (target.closest("input, textarea, select, [contenteditable='true']")) return { inField: true, inEditor: false };
-  return { inField: false, inEditor: false };
+export function keyContext(target: EventTarget | null): { inField: boolean; inEditor: boolean; inTerminal: boolean } {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return { inField: false, inEditor: false, inTerminal: false };
+  if (target.closest(".xterm")) return { inField: false, inEditor: false, inTerminal: true };
+  if (target.closest(".cm-editor")) return { inField: false, inEditor: true, inTerminal: false };
+  if (target.closest("input, textarea, select, [contenteditable='true']")) return { inField: true, inEditor: false, inTerminal: false };
+  return { inField: false, inEditor: false, inTerminal: false };
 }
 
 export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
@@ -74,6 +80,15 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
   // AltGr types characters through Ctrl+Alt. Leave those to the field or editor.
   if (alt && mod && key.length === 1) return null;
 
+  if (mod && !shift && !alt && key === "`") return handled("toggleTerminal");
+
+  if (press.inTerminal) {
+    if (key === "F12" || (mod && shift && (lower === "i" || lower === "j"))) return null;
+    if (mod && !alt && (lower === "c" || lower === "v" || lower === "x")) return null;
+    if (mod || alt || key === "F5") return { id: "terminalPassthrough", prevent: true, stop: false };
+    return null;
+  }
+
   if (key === "F5") return handled("suppress");
   if (key === "F3") return handled(shift ? "findPrevious" : "findNext");
 
@@ -82,6 +97,11 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
     if (inEditor) return null;
     if (key === "ArrowUp") return handled(shift ? "copyLineUp" : "moveLineUp");
     return handled(shift ? "copyLineDown" : "moveLineDown");
+  }
+
+  if (!mod && alt && shift && (lower === "j" || lower === "f")) {
+    if (inField) return null;
+    return handled(lower === "j" ? "validateJson" : "formatJson");
   }
 
   if (!mod) return null;

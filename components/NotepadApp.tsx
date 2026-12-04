@@ -8,6 +8,7 @@ import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKe
 import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
+import { documentLocation, formatJson, jsonFailureSummary, jsonSlice, validateJson } from "@/lib/json";
 import { languageExtension, languageLabel } from "@/lib/languages";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
@@ -17,6 +18,7 @@ import { isRepeatableShortcut, keyContext, parseGoto, shortcutFromKey, type Shor
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
 import OutlinePanel from "@/components/OutlinePanel";
+import TerminalPanel from "@/components/TerminalPanel";
 import outlineStyles from "@/components/outline-panel.module.css";
 import ContentSearch from "@/components/ContentSearch";
 import GitPanel from "@/components/GitPanel";
@@ -100,6 +102,9 @@ export default function NotepadApp() {
   const [menu, setMenu] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const terminalOpenRef = useRef(false);
+  terminalOpenRef.current = terminalOpen;
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState<SearchOptions>(initialSearch);
   const [replacement, setReplacement] = useState("");
@@ -940,11 +945,59 @@ export default function NotepadApp() {
     setMessage(size === EDITOR_FONT_DEFAULT ? "Editor font reset." : `Editor font ${size}px.`);
   }, []);
 
+  const applyJson = useCallback((action: "validate" | "format") => {
+    const view = viewRef.current;
+    if (!view) return;
+    setMenu(null);
+    const full = view.state.doc.toString();
+    const main = view.state.selection.main;
+    const slice = jsonSlice(full, { from: main.from, to: main.to });
+    if (action === "validate") {
+      const result = validateJson(slice.text);
+      if (!result.ok) {
+        const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+        if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+        setMessage(jsonFailureSummary(result, slice.scope, location));
+      } else {
+        setMessage(slice.scope === "selection" ? "Selection is valid JSON." : "Valid JSON.");
+      }
+      view.focus();
+      return;
+    }
+    const result = formatJson(slice.text);
+    if (!result.ok) {
+      const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+      if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+      setMessage(jsonFailureSummary(result, slice.scope, location));
+      view.focus();
+      return;
+    }
+    if (!result.changed) {
+      setMessage(slice.scope === "selection" ? "Selection is already formatted." : "JSON is already formatted.");
+      view.focus();
+      return;
+    }
+    view.dispatch({
+      changes: { from: slice.from, to: slice.to, insert: result.text },
+      selection: { anchor: slice.from },
+      scrollIntoView: true,
+    });
+    setMessage(slice.scope === "selection" ? "Formatted the JSON selection." : "Formatted JSON.");
+    view.focus();
+  }, []);
+
   const clearChord = useCallback(() => {
     chordRef.current = false;
     if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
     chordTimerRef.current = null;
   }, []);
+
+  const toggleTerminalPanel = () => {
+    const next = !terminalOpenRef.current;
+    terminalOpenRef.current = next;
+    setTerminalOpen(next);
+    if (!next) viewRef.current?.focus();
+  };
 
   runShortcutRef.current = (event: KeyboardEvent) => {
     if (event.isComposing) return;
@@ -1019,6 +1072,10 @@ export default function NotepadApp() {
       ...context,
     });
     if (!decision) return;
+    if (decision.id === "terminalPassthrough") {
+      if (decision.prevent) event.preventDefault();
+      return;
+    }
     if (event.repeat && !isRepeatableShortcut(decision.id)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1084,12 +1141,15 @@ export default function NotepadApp() {
       zoomIn: () => changeFont(editorFontRef.current + 1),
       zoomOut: () => changeFont(editorFontRef.current - 1),
       zoomReset: () => changeFont(EDITOR_FONT_DEFAULT),
+      validateJson: () => applyJson("validate"),
+      formatJson: () => applyJson("format"),
       chord: () => {
         chordRef.current = true;
         if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
         chordTimerRef.current = window.setTimeout(() => { chordRef.current = false; }, 1600);
         setMessage("Ctrl+K — press S to save all open files.");
       },
+      toggleTerminal: () => toggleTerminalPanel(),
       suppress: () => {
         const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
         const newTab = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t" && !event.shiftKey;
@@ -1170,6 +1230,10 @@ export default function NotepadApp() {
             {item("Indent", () => runEditorCommand(indentMore), "Tab")}
             {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
           </>)}
+          {menuButton("JSON", <>
+            {item("Validate JSON", () => applyJson("validate"), "Alt+Shift+J")}
+            {item("Format JSON", () => applyJson("format"), "Alt+Shift+F")}
+          </>)}
           {menuButton("Search", <>
             {item("Find…", () => openFind(false), "Ctrl+F")}
             {item("Replace…", () => openFind(true), "Ctrl+H")}
@@ -1184,6 +1248,7 @@ export default function NotepadApp() {
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
+            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, "Ctrl+`", terminalOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
         </nav>
@@ -1201,6 +1266,7 @@ export default function NotepadApp() {
           <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
           <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
+          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+`)" onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -1299,6 +1365,7 @@ export default function NotepadApp() {
           />
         )}
       </div>
+      <TerminalPanel open={terminalOpen} onHide={toggleTerminalPanel} />
       </div>
       </div>
 
