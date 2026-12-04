@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -13,10 +13,12 @@ import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
+import { textFromBytes, type ContentFileRef, type ContentHit, type ContentRead } from "@/lib/content-search";
 import type { QuickOpenEntry } from "@/lib/quick-open";
 import { isRepeatableShortcut, keyContext, parseGoto, shortcutFromKey, type ShortcutId } from "@/lib/shortcuts";
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
+import ContentSearch from "@/components/ContentSearch";
 import QuickOpen from "@/components/QuickOpen";
 
 declare global {
@@ -113,6 +115,8 @@ export default function NotepadApp() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickOpenWorkspace, setQuickOpenWorkspace] = useState("all");
+  const [contentSearch, setContentSearch] = useState(false);
+  const [contentSearchWorkspace, setContentSearchWorkspace] = useState("all");
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
   const [editorFont, setEditorFont] = useState(EDITOR_FONT_DEFAULT);
@@ -393,6 +397,7 @@ export default function NotepadApp() {
   const openFolder = useCallback(async () => {
     setMenu(null);
     setQuickOpen(false);
+    setContentSearch(false);
     if (window.showDirectoryPicker) {
       try {
         let handle: FileSystemDirectoryHandleLike;
@@ -411,27 +416,74 @@ export default function NotepadApp() {
     directoryInputRef.current?.click();
   }, [addDirectoryWorkspace]);
 
-  const openQuickFile = useCallback(async (entry: QuickOpenEntry) => {
+  const openQuickFile = useCallback(async (entry: QuickOpenEntry, range?: { from: number; to: number }) => {
     const workspace = workspacesRef.current.find((item) => item.id === entry.workspaceId);
     const file = workspace?.files.find((item) => item.relativePath === entry.relativePath);
     setQuickOpen(false);
+    setContentSearch(false);
     try {
       if (!workspace || !file) {
         setMessage("That file is no longer in the workspace index.");
-        return;
+        return false;
       }
       const blob = file.file ?? await file.handle?.getFile();
       if (!blob) {
         setMessage(`Could not read ${entry.relativePath}.`);
-        return;
+        return false;
       }
       await loadFile(blob, file.handle, { workspaceId: workspace.id, relativePath: file.relativePath, pathHint: `${workspace.name}/${file.relativePath}` });
+      if (range) {
+        requestAnimationFrame(() => {
+          const view = viewRef.current;
+          if (!view) return;
+          const length = view.state.doc.length;
+          const from = Math.max(0, Math.min(range.from, length));
+          const to = Math.max(from, Math.min(range.to, length));
+          view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+          view.focus();
+        });
+      }
+      return true;
     } catch (error) {
       setMessage(`Open failed: ${errorMessage(error)}`);
+      return false;
     } finally {
       requestAnimationFrame(() => viewRef.current?.focus());
     }
   }, [loadFile]);
+
+  const contentFiles = useMemo(() => workspaces.flatMap((workspace) => workspace.files.map((file) => ({
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    relativePath: file.relativePath,
+  }))), [workspaces]);
+
+  const readContentFile = useCallback(async (file: ContentFileRef): Promise<ContentRead> => {
+    const open = documentsRef.current.find((document) => document.workspaceId === file.workspaceId && document.relativePath === file.relativePath);
+    if (open) {
+      const state = open.id === activeIdRef.current && viewRef.current ? viewRef.current.state : open.state;
+      return { text: state.doc.toString() };
+    }
+    const workspace = workspacesRef.current.find((item) => item.id === file.workspaceId);
+    const indexed = workspace?.files.find((item) => item.relativePath === file.relativePath);
+    try {
+      const blob = indexed?.file ?? (indexed?.handle ? await indexed.handle.getFile() : undefined);
+      if (!blob) return { skip: true };
+      return textFromBytes(new Uint8Array(await blob.arrayBuffer()));
+    } catch {
+      return { skip: true };
+    }
+  }, []);
+
+  const openContentHit = useCallback((hit: ContentHit) => {
+    const name = hit.relativePath.split("/").pop() || hit.relativePath;
+    void openQuickFile(
+      { workspaceId: hit.workspaceId, workspaceName: hit.workspaceName, relativePath: hit.relativePath, name },
+      { from: hit.from, to: hit.to },
+    ).then((opened) => {
+      if (opened) setMessage(`Line ${hit.line} in ${hit.workspaceName}/${hit.relativePath}.`);
+    });
+  }, [openQuickFile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -746,6 +798,7 @@ export default function NotepadApp() {
     }
     setMenu(null);
     setGotoOpen(false);
+    setContentSearch(false);
     setSearchOpen(true);
     focusFindInput(replace);
   }, [focusFindInput]);
@@ -754,8 +807,18 @@ export default function NotepadApp() {
     setMenu(null);
     setSearchOpen(false);
     setGotoOpen(false);
+    setContentSearch(false);
     setQuickOpenWorkspace("all");
     setQuickOpen(true);
+  }, []);
+
+  const openContentSearch = useCallback((workspaceId = "all") => {
+    setMenu(null);
+    setQuickOpen(false);
+    setGotoOpen(false);
+    setSearchOpen(false);
+    setContentSearchWorkspace(workspaceId);
+    setContentSearch(true);
   }, []);
 
   const openGoto = useCallback(() => {
@@ -763,6 +826,7 @@ export default function NotepadApp() {
     const line = view ? view.state.doc.lineAt(view.state.selection.main.head).number : 1;
     setMenu(null);
     setQuickOpen(false);
+    setContentSearch(false);
     setGotoValue(String(line));
     setGotoOpen(true);
     requestAnimationFrame(() => {
@@ -863,6 +927,7 @@ export default function NotepadApp() {
       }
       if (gotoOpen) { event.preventDefault(); event.stopPropagation(); setGotoOpen(false); viewRef.current?.focus(); return; }
       if (closeTarget) { event.preventDefault(); event.stopPropagation(); setCloseTarget(null); return; }
+      if (contentSearch) { event.preventDefault(); event.stopPropagation(); setContentSearch(false); viewRef.current?.focus(); return; }
       if (searchOpen) { event.preventDefault(); event.stopPropagation(); setSearchOpen(false); viewRef.current?.focus(); return; }
       if (menu) { event.preventDefault(); setMenu(null); return; }
       return;
@@ -924,6 +989,7 @@ export default function NotepadApp() {
       saveAs: () => { if (current) void saveDocument(current, true); },
       saveAll: () => { void saveAll(); },
       find: () => openFind(false),
+      findInFiles: () => { if (contentSearch) { setContentSearch(false); view?.focus(); } else openContentSearch(); },
       replace: () => openFind(true),
       findNext: () => runFind("next"),
       findPrevious: () => runFind("previous"),
@@ -1050,6 +1116,7 @@ export default function NotepadApp() {
           {menuButton("Search", <>
             {item("Find…", () => openFind(false), "Ctrl+F")}
             {item("Replace…", () => openFind(true), "Ctrl+H")}
+            {item("Find in Files…", () => openContentSearch(), "Ctrl+Shift+F")}
             {item("Find Next", () => runFind("next"), "F3")}
             {item("Find Previous", () => runFind("previous"), "Shift+F3")}
             {item("Go to Line…", openGoto, "Ctrl+G")}
@@ -1070,6 +1137,7 @@ export default function NotepadApp() {
           <span className="separator" />
           <button aria-label="Go to file" title="Go to file (Ctrl+P)" onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
+          <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
@@ -1094,7 +1162,7 @@ export default function NotepadApp() {
           <button type="button" onClick={() => void openFolder()}>Add folder</button>
         </div>
         <div className="workspace-list">
-          {workspaces.length === 0 && <p className="workspace-empty">Add a local folder, then press Ctrl+P to open a file by name or path.</p>}
+          {workspaces.length === 0 && <p className="workspace-empty">Add a local folder, then press Ctrl+P to open a file or Ctrl+Shift+F to search its text.</p>}
           {workspaces.map((workspace) => (
             <section className="workspace-card" key={workspace.id}>
               <div className="workspace-card-title">
@@ -1108,8 +1176,11 @@ export default function NotepadApp() {
                 {workspace.status === "ready" && `${workspace.files.length} file${workspace.files.length === 1 ? "" : "s"}`}
               </p>
               {workspace.status === "needs-access" && workspace.handle && <button type="button" onClick={() => { void requestDirectoryAccess(workspace.handle!).then((granted) => { if (granted) void indexWorkspace(workspace.id); else setMessage(`Access to ${workspace.name} was not granted.`); }); }}>Grant access</button>}
-              {workspace.status === "ready" && workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
-              {workspace.status === "ready" && <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); }}>Search files</button>}
+              {workspace.status === "ready" && <div className="workspace-actions">
+                {workspace.handle && <button type="button" onClick={() => void indexWorkspace(workspace.id)}>Refresh</button>}
+                <button type="button" onClick={() => { setQuickOpenWorkspace(workspace.id); setQuickOpen(true); setContentSearch(false); }}>Search files</button>
+                <button type="button" onClick={() => openContentSearch(workspace.id)}>Find in files</button>
+              </div>}
             </section>
           ))}
         </div>
@@ -1172,6 +1243,16 @@ export default function NotepadApp() {
         initialWorkspaceId={quickOpenWorkspace}
         onOpen={(entry) => void openQuickFile(entry)}
         onClose={() => { setQuickOpen(false); viewRef.current?.focus(); }}
+        onOpenFolder={() => void openFolder()}
+      />}
+
+      {contentSearch && <ContentSearch
+        files={contentFiles}
+        workspaces={workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+        initialWorkspaceId={contentSearchWorkspace}
+        readFile={readContentFile}
+        onOpen={openContentHit}
+        onClose={() => { setContentSearch(false); viewRef.current?.focus(); }}
         onOpenFolder={() => void openFolder()}
       />}
 
