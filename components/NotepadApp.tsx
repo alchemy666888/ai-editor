@@ -8,6 +8,7 @@ import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKe
 import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { wordClickSelection } from "@/lib/word-click";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
+import { READ_ONLY_EDIT_COMMANDS, READ_ONLY_STATUS, READ_ONLY_STORAGE_KEY, readOnlyExtensions, readOnlyFromStorage, readOnlyStorageValue } from "@/lib/read-only";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { documentLocation, formatJson, jsonFailureSummary, jsonSlice, validateJson } from "@/lib/json";
 import { languageExtension, languageLabel } from "@/lib/languages";
@@ -87,6 +88,8 @@ export default function NotepadApp() {
   const persistWarningRef = useRef(false);
   const wrapCompartmentsRef = useRef(new Map<string, Compartment>());
   const languageCompartmentsRef = useRef(new Map<string, Compartment>());
+  const readOnlyCompartmentsRef = useRef(new Map<string, Compartment>());
+  const readOnlyRef = useRef(false);
   const autoSaveEnabledRef = useRef(true);
   const autoTimersRef = useRef(new Map<string, number>());
   const saveTailsRef = useRef(new Map<string, Promise<void>>());
@@ -114,6 +117,7 @@ export default function NotepadApp() {
   const [message, setMessage] = useState("Ready");
   const [closeTarget, setCloseTarget] = useState<string | null>(null);
   const [autoSave, setAutoSave] = useState(true);
+  const [readOnly, setReadOnly] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickOpenWorkspace, setQuickOpenWorkspace] = useState("all");
@@ -133,6 +137,13 @@ export default function NotepadApp() {
   const active = documentsRef.current.find((document) => document.id === activeId);
 
   const requestRender = useCallback(() => setVersion((value) => value + 1), []);
+
+  const editingBlocked = useCallback(() => {
+    if (!readOnlyRef.current) return false;
+    setMessage(READ_ONLY_STATUS);
+    setMenu(null);
+    return true;
+  }, []);
 
   const recoverySnapshot = useCallback((): RecoveredDocument[] => documentsRef.current.map((document) => ({
     id: document.id,
@@ -163,6 +174,8 @@ export default function NotepadApp() {
     wrapCompartmentsRef.current.set(documentId, wrapCompartment);
     const languageCompartment = languageCompartmentsRef.current.get(documentId) ?? new Compartment();
     languageCompartmentsRef.current.set(documentId, languageCompartment);
+    const readOnlyCompartment = readOnlyCompartmentsRef.current.get(documentId) ?? new Compartment();
+    readOnlyCompartmentsRef.current.set(documentId, readOnlyCompartment);
     const extensions: Extension[] = [
       lineNumbers(),
       highlightActiveLine(),
@@ -172,6 +185,7 @@ export default function NotepadApp() {
       columnEditing(),
       wordClickSelection(),
       EditorState.allowMultipleSelections.of(true),
+      readOnlyCompartment.of(readOnlyExtensions(readOnlyRef.current)),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.updateListener.of((update) => {
@@ -235,6 +249,11 @@ export default function NotepadApp() {
   }, [makeState, requestRender, scheduleRecovery]);
 
   useEffect(() => {
+    try {
+      const stored = readOnlyFromStorage(sessionStorage.getItem(READ_ONLY_STORAGE_KEY));
+      readOnlyRef.current = stored;
+      if (stored) setReadOnly(true);
+    } catch { /* storage unavailable */ }
     let cancelled = false;
     void loadRecovery().then((recovered) => {
       if (cancelled) return;
@@ -701,6 +720,7 @@ export default function NotepadApp() {
     documentsRef.current.splice(index, 1);
     wrapCompartmentsRef.current.delete(documentId);
     languageCompartmentsRef.current.delete(documentId);
+    readOnlyCompartmentsRef.current.delete(documentId);
     setCloseTarget(null);
     if (!documentsRef.current.length) {
       addDocument();
@@ -723,11 +743,12 @@ export default function NotepadApp() {
     else removeDocument(documentId);
   }, [removeDocument]);
 
-  const runEditorCommand = useCallback((command: (view: EditorView) => boolean) => {
+  const runEditorCommand = useCallback((command: (view: EditorView) => boolean, edits = false) => {
+    if (edits && editingBlocked()) return;
     if (viewRef.current) command(viewRef.current);
     viewRef.current?.focus();
     setMenu(null);
-  }, []);
+  }, [editingBlocked]);
 
   const runFind = useCallback((direction: "next" | "previous") => {
     const view = viewRef.current;
@@ -750,7 +771,7 @@ export default function NotepadApp() {
 
   const replaceOne = useCallback(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || editingBlocked()) return;
     try {
       const selection = view.state.selection.main;
       const selected = view.state.sliceDoc(selection.from, selection.to);
@@ -763,11 +784,11 @@ export default function NotepadApp() {
     } catch (error) {
       setMessage(`Replace failed: ${errorMessage(error)}`);
     }
-  }, [replacement, runFind, search]);
+  }, [editingBlocked, replacement, runFind, search]);
 
   const replaceAll = useCallback(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || editingBlocked()) return;
     try {
       const result = replaceAllText(view.state.doc.toString(), search, replacement);
       if (result.count) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: result.value } });
@@ -776,7 +797,7 @@ export default function NotepadApp() {
     } catch (error) {
       setMessage(`Replace All failed: ${errorMessage(error)}`);
     }
-  }, [replacement, search]);
+  }, [editingBlocked, replacement, search]);
 
   const toggleWrap = useCallback(() => {
     const next = !wordWrap;
@@ -790,6 +811,22 @@ export default function NotepadApp() {
     }
     setMessage(`Word wrap ${next ? "enabled" : "disabled"}.`);
   }, [wordWrap]);
+
+  const setReadOnlyMode = useCallback((next: boolean) => {
+    readOnlyRef.current = next;
+    setReadOnly(next);
+    try { sessionStorage.setItem(READ_ONLY_STORAGE_KEY, readOnlyStorageValue(next)); } catch { /* storage unavailable */ }
+    const extension = readOnlyExtensions(next);
+    for (const document of documentsRef.current) {
+      const compartment = readOnlyCompartmentsRef.current.get(document.id);
+      if (!compartment) continue;
+      const effect = compartment.reconfigure(extension);
+      if (document.id === activeIdRef.current && viewRef.current) viewRef.current.dispatch({ effects: effect });
+      else document.state = document.state.update({ effects: effect }).state;
+    }
+    setMenu(null);
+    setMessage(next ? READ_ONLY_STATUS : "Read-only mode off. Editing is enabled.");
+  }, []);
 
   const setAutoSaveEnabled = useCallback((next: boolean) => {
     autoSaveEnabledRef.current = next;
@@ -942,10 +979,11 @@ export default function NotepadApp() {
   }, []);
 
   const insertLineAbove = useCallback((view: EditorView) => {
+    if (editingBlocked()) return;
     const line = view.state.doc.lineAt(view.state.selection.main.from);
     view.dispatch({ changes: { from: line.from, insert: "\n" }, selection: { anchor: line.from }, scrollIntoView: true });
     view.focus();
-  }, []);
+  }, [editingBlocked]);
 
   const changeFont = useCallback((next: number) => {
     const size = Math.min(EDITOR_FONT_MAX, Math.max(EDITOR_FONT_MIN, next));
@@ -958,6 +996,7 @@ export default function NotepadApp() {
     const view = viewRef.current;
     if (!view) return;
     setMenu(null);
+    if (action === "format" && editingBlocked()) return;
     const full = view.state.doc.toString();
     const main = view.state.selection.main;
     const slice = jsonSlice(full, { from: main.from, to: main.to });
@@ -993,7 +1032,7 @@ export default function NotepadApp() {
     });
     setMessage(slice.scope === "selection" ? "Formatted the JSON selection." : "Formatted JSON.");
     view.focus();
-  }, []);
+  }, [editingBlocked]);
 
   const clearChord = useCallback(() => {
     chordRef.current = false;
@@ -1140,6 +1179,7 @@ export default function NotepadApp() {
     if (decision.stop) event.stopPropagation();
 
     if (closeTarget && decision.id !== "save" && decision.id !== "saveAs") return;
+    if (READ_ONLY_EDIT_COMMANDS.has(decision.id) && editingBlocked()) return;
     const current = documentsRef.current.find((document) => document.id === activeIdRef.current) ?? null;
     const view = viewRef.current;
     const run = (command: (editor: EditorView) => boolean | void) => {
@@ -1272,7 +1312,7 @@ export default function NotepadApp() {
   return (
     <main className="app-shell" onClick={(event) => { if ((event.target as HTMLElement).closest(".menu-wrap") === null) setMenu(null); }}>
       <header>
-        <div className="titlebar"><img className="app-mark" src="/header-mark.png" alt="" /><strong>{active?.dirty ? "• " : ""}{active?.name ?? "Notepad Web"}</strong><span className="local-badge">Local-first</span></div>
+        <div className="titlebar"><img className="app-mark" src="/header-mark.png" alt="" /><strong>{readOnly ? "Read-only — " : ""}{active?.dirty ? "• " : ""}{active?.name ?? "Notepad Web"}</strong><span className="local-badge">Local-first</span></div>
         <nav className="menubar" aria-label="Application menu">
           {menuButton("File", <>
             {item("New", () => addDocument(), primaryShortcut(shortcutBindings, "new"))}
@@ -1286,13 +1326,13 @@ export default function NotepadApp() {
             {item("Close", () => active && requestClose(active.id), primaryShortcut(shortcutBindings, "close"))}
           </>)}
           {menuButton("Edit", <>
-            {item("Undo", () => runEditorCommand(undo), primaryShortcut(shortcutBindings, "undo"))}
-            {item("Redo", () => runEditorCommand(redo), primaryShortcut(shortcutBindings, "redo"))}
+            {item("Undo", () => runEditorCommand(undo, true), primaryShortcut(shortcutBindings, "undo"))}
+            {item("Redo", () => runEditorCommand(redo, true), primaryShortcut(shortcutBindings, "redo"))}
             {item("Select All", () => runEditorCommand(selectAll), primaryShortcut(shortcutBindings, "selectAll"))}
             {item("Select Line", () => runEditorCommand(selectLine), primaryShortcut(shortcutBindings, "selectLine"))}
-            {item("Toggle Line Comment", () => runEditorCommand(toggleComment), primaryShortcut(shortcutBindings, "toggleComment"))}
-            {item("Indent", () => runEditorCommand(indentMore), "Tab")}
-            {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
+            {item("Toggle Line Comment", () => runEditorCommand(toggleComment, true), primaryShortcut(shortcutBindings, "toggleComment"))}
+            {item("Indent", () => runEditorCommand(indentMore, true), "Tab")}
+            {item("Outdent", () => runEditorCommand(indentLess, true), "Shift+Tab")}
           </>)}
           {menuButton("JSON", <>
             {item("Validate JSON", () => applyJson("validate"), primaryShortcut(shortcutBindings, "validateJson"))}
@@ -1310,6 +1350,7 @@ export default function NotepadApp() {
             {item("Open Git panel", () => openGit(), "")}
           </>)}
           {menuButton("View", <>
+            {item("Read-only", () => setReadOnlyMode(!readOnly), "", readOnly)}
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
             {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, primaryShortcut(shortcutBindings, "toggleTerminal"), terminalOpen)}
@@ -1325,8 +1366,8 @@ export default function NotepadApp() {
           <button aria-label="Open folder" title="Open folder" onClick={() => void openFolder()}>▦</button>
           <button aria-label="Save document" title="Save" onClick={() => active && void saveDocument(active)}>▣</button>
           <span className="separator" />
-          <button aria-label="Undo" title="Undo" onClick={() => runEditorCommand(undo)}>↶</button>
-          <button aria-label="Redo" title="Redo" onClick={() => runEditorCommand(redo)}>↷</button>
+          <button aria-label="Undo" title={readOnly ? READ_ONLY_STATUS : "Undo"} disabled={readOnly} onClick={() => runEditorCommand(undo, true)}>↶</button>
+          <button aria-label="Redo" title={readOnly ? READ_ONLY_STATUS : "Redo"} disabled={readOnly} onClick={() => runEditorCommand(redo, true)}>↷</button>
           <span className="separator" />
           <button aria-label="Go to file" title={`Go to file (${primaryShortcut(shortcutBindings, "quickOpen") || "unbound"})`} onClick={() => { setQuickOpenWorkspace("all"); setQuickOpen(true); }}>⇥</button>
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
@@ -1334,6 +1375,13 @@ export default function NotepadApp() {
           <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
           <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title={`Terminal (${primaryShortcut(shortcutBindings, "toggleTerminal") || "unbound"})`} onClick={toggleTerminalPanel}>&gt;_</button>
+          <button
+            type="button"
+            className={`read-only-toggle${readOnly ? " active" : ""}`}
+            aria-pressed={readOnly}
+            title={readOnly ? "Read-only mode is on. Open files cannot be changed. Click to turn it off." : "Turn on read-only mode so open files cannot be changed."}
+            onClick={() => setReadOnlyMode(!readOnly)}
+          >{readOnly ? "Read-only on" : "Read-only off"}</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -1403,8 +1451,8 @@ export default function NotepadApp() {
         <div className="search-actions">
           <button onClick={() => runFind("next")}>Find Next</button>
           <button onClick={() => runFind("previous")}>Find Previous</button>
-          <button onClick={replaceOne}>Replace</button>
-          <button onClick={replaceAll}>Replace All</button>
+          <button onClick={replaceOne} disabled={readOnly} title={readOnly ? READ_ONLY_STATUS : "Replace the selected match"}>Replace</button>
+          <button onClick={replaceAll} disabled={readOnly} title={readOnly ? READ_ONLY_STATUS : "Replace every match"}>Replace All</button>
         </div>
         <div className="search-options">
           <label><input type="checkbox" checked={search.caseSensitive} onChange={(event) => setSearch({ ...search, caseSensitive: event.target.checked })} /> Match case</label>
@@ -1419,8 +1467,14 @@ export default function NotepadApp() {
         <label>Go to line <input ref={gotoInputRef} aria-label="Go to line" value={gotoValue} onChange={(event) => setGotoValue(event.target.value)} /></label>
       </form>}
 
+      {readOnly && <div className="read-only-banner" role="status">
+        <strong>Read-only</strong>
+        <span>Open files cannot be changed. Typing, paste, delete, and format are off.</span>
+        <button type="button" onClick={() => setReadOnlyMode(false)}>Turn off</button>
+      </div>}
+
       <div className={outlineStyles.editorRow}>
-        <div ref={hostRef} className={`editor-host ${outlineStyles.editor}`} style={{ fontSize: editorFont }} aria-label="Document editor" />
+        <div ref={hostRef} className={`editor-host ${outlineStyles.editor}${readOnly ? " is-read-only" : ""}`} style={{ fontSize: editorFont }} aria-label={readOnly ? "Document editor, read-only" : "Document editor"} aria-readonly={readOnly || undefined} />
         {outlineOpen && (
           <OutlinePanel
             key={active?.id ?? "none"}
@@ -1439,6 +1493,7 @@ export default function NotepadApp() {
       <footer className="statusbar">
         <span className="message">{message}</span>
         <button type="button" className="autosave" aria-pressed={autoSave} title={autoSave ? "Auto Save writes a file about a second after you stop typing, once that file has been saved." : "Auto Save is off"} onClick={() => setAutoSaveEnabled(!autoSave)}>{autoSave ? "Auto Save" : "Manual"}</button>
+        <button type="button" className={`autosave read-only-status${readOnly ? " on" : ""}`} aria-pressed={readOnly} title={readOnly ? "Read-only mode is on. Click to allow editing." : "Editing is on. Click to make open files read-only."} onClick={() => setReadOnlyMode(!readOnly)}>{readOnly ? "Read-only" : "Can edit"}</button>
         <span>Ln {line?.number ?? 1}, Col {column}</span>
         <span>Sel {selectedCount}</span>
         <span>{languageLabel(active?.language ?? "text")}</span>
