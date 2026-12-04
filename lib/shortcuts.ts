@@ -80,7 +80,7 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
   // AltGr types characters through Ctrl+Alt. Leave those to the field or editor.
   if (alt && mod && key.length === 1) return null;
 
-  if (mod && !shift && !alt && key === "`") return handled("toggleTerminal");
+  if (mod && !shift && !alt && lower === "j") return handled("toggleTerminal");
 
   if (press.inTerminal) {
     if (key === "F12" || (mod && shift && (lower === "i" || lower === "j"))) return null;
@@ -161,7 +161,7 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
     if (lower === "y" || shift) return handled("redo");
     return handled("undo");
   }
-  if (lower === "u" || lower === "e" || lower === "b" || lower === "r" || (lower === "j" && !shift)) return handled("suppress");
+  if (lower === "u" || lower === "e" || lower === "b" || lower === "r") return handled("suppress");
   return null;
 }
 

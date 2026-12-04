@@ -41,12 +41,16 @@ test("terminal panel runs a local shell and keeps a second session", async ({ pa
 
   await page.getByRole("button", { name: "Hide terminal" }).click();
   await expect(page.getByRole("region", { name: "Terminal" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Toggle terminal" })).toHaveAttribute("title", "Terminal (Ctrl+J)");
   await page.getByRole("button", { name: "View" }).click();
+  await expect(page.getByRole("menuitem", { name: /Terminal/ })).toContainText("Ctrl+J");
   await page.getByRole("menuitem", { name: /Terminal/ }).click();
   await expect(page.getByRole("region", { name: "Terminal" })).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("ran-pty-ok");
 
   await page.keyboard.press("Control+Backquote");
+  await expect(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+  await page.keyboard.press("Control+j");
   await expect(page.getByRole("region", { name: "Terminal" })).toBeHidden();
   const before = await editorText(page);
   await page.locator(".cm-content").click();

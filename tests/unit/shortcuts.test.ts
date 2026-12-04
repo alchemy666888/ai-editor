@@ -31,8 +31,14 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "Tab", ctrlKey: true, shiftKey: true }).id).toBe("previousTab");
     expect(shortcut({ key: "PageDown", ctrlKey: true }).id).toBe("nextTab");
     expect(shortcut({ key: "PageUp", ctrlKey: true }).id).toBe("previousTab");
-    expect(shortcut({ key: "`", ctrlKey: true }).id).toBe("toggleTerminal");
-    expect(shortcut({ key: "`", metaKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "J", ctrlKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", metaKey: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inEditor: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inField: true }).id).toBe("toggleTerminal");
+    expect(shortcutFromKey({ key: "`", ctrlKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "`", metaKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "j", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcut({ key: "j", altKey: true, shiftKey: true, inEditor: true }).id).toBe("validateJson");
     expect(shortcut({ key: "F", altKey: true, shiftKey: true }).id).toBe("formatJson");
     expect(shortcutFromKey({ key: "f", altKey: true, shiftKey: true, inField: true })).toBeNull();
@@ -54,7 +60,10 @@ describe("browser shortcut capture", () => {
     expect(shortcutFromKey({ key: "a", inTerminal: true })).toBeNull();
     expect(shortcutFromKey({ key: "v", ctrlKey: true, inTerminal: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
-    expect(shortcut({ key: "`", ctrlKey: true, inTerminal: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inTerminal: true }).id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", metaKey: true, inTerminal: true }).id).toBe("toggleTerminal");
+    expect(shortcutFromKey({ key: "`", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
+    expect(shortcutFromKey({ key: "j", ctrlKey: true, shiftKey: true, inTerminal: true })).toBeNull();
   });
 
   it("parses go-to-line text and filters open names", () => {
