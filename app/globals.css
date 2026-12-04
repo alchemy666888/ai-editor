@@ -15,7 +15,7 @@ button:focus-visible, input:focus-visible, .cm-editor.cm-focused { outline: 2px 
 .app-shell { position: relative; height: 100dvh; min-width: 320px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: #fff; font-size: 14px; }
 header { background: var(--chrome); border-bottom: 1px solid var(--line); }
 .titlebar { height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 10px; background: linear-gradient(#f9fafc, #e7ebf1); }
-.app-mark { font-weight: 800; color: white; background: #2f9d43; border-radius: 3px; padding: 2px 4px; font-size: 12px; }
+.app-mark { display: block; height: 22px; width: auto; flex: none; }
 .titlebar strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .local-badge { margin-left: auto; color: #355372; font-size: 12px; border: 1px solid #b7c5d5; border-radius: 10px; padding: 1px 7px; }
 .menubar { display: flex; height: 30px; padding: 0 5px; align-items: stretch; }
