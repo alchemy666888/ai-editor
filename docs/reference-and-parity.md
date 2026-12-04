@@ -53,4 +53,4 @@ The direct File System Access API success, rejection, and Save As cancellation c
 
 ## Future desktop-only work
 
-Native DLL plugins and Plugin Admin, Windows shell integration, external file-change watching, multi-view/split editing, column mode, macros, printing, function lists, remote files, full Notepad++ session format, and non-UTF-8 code pages are intentionally future work. Local folder workspaces and Go to File (plain text or regular expression on the file name or relative path) are implemented in the browser.
+Native DLL plugins and Plugin Admin, Windows shell integration, external file-change watching, multi-view/split editing, macros, printing, function lists, remote files, full Notepad++ session format, and non-UTF-8 code pages are intentionally future work. Local folder workspaces and Go to File (plain text or regular expression on the file name or relative path) are implemented in the browser.

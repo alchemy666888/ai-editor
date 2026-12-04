@@ -41,6 +41,8 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "f", ctrlKey: true, inField: true }).id).toBe("find");
     expect(shortcutFromKey({ key: "/", ctrlKey: true, inEditor: true })).toBeNull();
     expect(shortcutFromKey({ key: "ArrowUp", altKey: true, inEditor: true })).toBeNull();
+    expect(shortcutFromKey({ key: "ArrowDown", altKey: true, shiftKey: true, inEditor: true })).toBeNull();
+    expect(shortcutFromKey({ key: "ArrowRight", altKey: true, shiftKey: true, inEditor: true })).toBeNull();
     expect(shortcut({ key: "ArrowUp", altKey: true }).id).toBe("moveLineUp");
     expect(shortcutFromKey({ key: "i", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, altKey: true })).toBeNull();
