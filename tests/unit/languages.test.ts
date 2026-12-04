@@ -40,9 +40,13 @@ const EXTENSIONS: Record<string, LanguageId> = {
   "notes.txt": "text",
   "Makefile": "text",
   ".gitignore": "text",
-  "archive.tar.gz": "text",
-  "foo.min.js": "javascript",
-};
+    "archive.tar.gz": "text",
+    "foo.min.js": "javascript",
+    "file.constructor": "text",
+    "file.__proto__": "text",
+    "file.toString": "text",
+    "file.valueOf": "text",
+  };
 
 function hasToken(language: LanguageId, doc: string, nodeName: string, token: string) {
   const state = EditorState.create({ doc, extensions: [languageExtension(language)] });

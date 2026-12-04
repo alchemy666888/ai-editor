@@ -74,7 +74,8 @@ export function detectLanguage(name: string): LanguageId {
   if (SHELL_NAMES.has(lower)) return "shell";
   const dot = lower.lastIndexOf(".");
   if (dot <= 0) return "text";
-  return EXTENSIONS[lower.slice(dot + 1)] ?? "text";
+  const extension = lower.slice(dot + 1);
+  return Object.hasOwn(EXTENSIONS, extension) ? EXTENSIONS[extension] : "text";
 }
 
 export function languageLabel(language: LanguageId) {
