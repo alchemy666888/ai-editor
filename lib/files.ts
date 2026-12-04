@@ -1,16 +1,8 @@
-import type { Encoding, LanguageId, LineEnding } from "./types";
+import type { Encoding, LineEnding } from "./types";
+
+export { detectLanguage } from "./languages";
 
 const BOM = new Uint8Array([0xef, 0xbb, 0xbf]);
-
-export function detectLanguage(name: string): LanguageId {
-  const ext = name.toLowerCase().split(".").pop();
-  if (ext === "js" || ext === "jsx" || ext === "mjs" || ext === "cjs") return "javascript";
-  if (ext === "ts" || ext === "tsx" || ext === "mts" || ext === "cts") return "typescript";
-  if (ext === "json") return "json";
-  if (ext === "html" || ext === "htm") return "html";
-  if (ext === "css") return "css";
-  return "text";
-}
 
 export function detectLineEnding(text: string): LineEnding {
   const crlf = (text.match(/\r\n/g) ?? []).length;
