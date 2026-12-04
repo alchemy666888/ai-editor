@@ -6,6 +6,7 @@ export interface TextRange {
 }
 
 const WORD = /[\p{L}\p{N}_]/u;
+const IDENTIFIER = /[\p{L}\p{N}_$]/u;
 
 export function wordAt(text: string, index: number): TextRange | null {
   if (!text.length) return null;
@@ -18,6 +19,56 @@ export function wordAt(text: string, index: number): TextRange | null {
   while (isWord(from - 1)) from -= 1;
   while (isWord(to)) to += 1;
   return { from, to };
+}
+
+function isIdentifierChar(char: string, extraChars = ""): boolean {
+  return extraChars.includes(char) || IDENTIFIER.test(char);
+}
+
+/**
+Range a double-click should cover inside one line. Identifier characters
+are letters, numbers, `_`, `$`, and any extra characters the language
+treats as part of a word. A click on the right half of a character uses
+`bias` -1 so the character under the pointer is included. The range never
+crosses onto another line.
+*/
+export function doubleClickRange(text: string, index: number, extraChars = "", bias: -1 | 1 = 1): TextRange {
+  if (!text.length) return { from: 0, to: 0 };
+  let cursor = Math.max(0, Math.min(index, text.length));
+  if (cursor === text.length) bias = -1;
+  else if (cursor === 0) bias = 1;
+  if (bias < 0) cursor -= 1;
+  if (cursor < 0 || cursor >= text.length) return { from: Math.max(0, cursor), to: Math.max(0, cursor) };
+  const kind = tokenKind(text[cursor] ?? "", extraChars);
+  if (kind === "break") return { from: cursor, to: cursor };
+  let from = cursor;
+  let to = cursor + 1;
+  while (from > 0 && tokenKind(text[from - 1] ?? "", extraChars) === kind) from -= 1;
+  while (to < text.length && tokenKind(text[to] ?? "", extraChars) === kind) to += 1;
+  return { from, to };
+}
+
+function tokenKind(char: string, extraChars: string): "id" | "space" | "other" | "break" {
+  if (!char || char === "\n" || char === "\r") return "break";
+  if (isIdentifierChar(char, extraChars)) return "id";
+  if (/\s/u.test(char)) return "space";
+  return "other";
+}
+
+/**
+Classify a mousedown. `detail` is the browser click count. Zero means the
+browser did not report one: CodeMirror treats every count other than 1 or 2
+as a triple-click and selects the line, so a zero detail must not do that.
+*/
+export function clickKind(detail: number, count: number): "single" | "word" | "line" {
+  if (detail === 2 || (detail < 1 && count === 2)) return "word";
+  if (detail >= 3 || (detail < 1 && count >= 3)) return "line";
+  return "single";
+}
+
+export function nextClickCount(previous: number | null, repeated: boolean): number {
+  if (!repeated || previous == null) return 1;
+  return previous >= 3 ? 1 : previous + 1;
 }
 
 export function nextOccurrences(text: string, ranges: TextRange[]): TextRange[] | null {
