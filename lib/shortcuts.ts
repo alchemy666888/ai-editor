@@ -168,7 +168,7 @@ export const defaultBindings: readonly ShortcutBinding[] = [
   defineShortcut("copy-line-down", "copyLineDown", "arrowdown", false, true, true, "plain"),
   defineShortcut("validate-json", "validateJson", "j", false, true, true, "not-field"),
   defineShortcut("format-json", "formatJson", "f", false, true, true, "not-field"),
-  defineShortcut("toggle-terminal", "toggleTerminal", "`", true, false, false, "always"),
+  defineShortcut("toggle-terminal", "toggleTerminal", "j", true, false, false, "always"),
   defineShortcut("save", "save", "s", true, false, false, "always"),
   defineShortcut("save-as", "saveAs", "s", true, true, false, "always"),
   defineShortcut("find-in-files", "findInFiles", "f", true, true, false, "always"),
@@ -218,7 +218,6 @@ export const defaultBindings: readonly ShortcutBinding[] = [
   defineShortcut("suppress-shift-b", "suppress", "b", true, true, false, "always"),
   defineShortcut("suppress-r", "suppress", "r", true, false, false, "always"),
   defineShortcut("suppress-shift-r", "suppress", "r", true, true, false, "always"),
-  defineShortcut("suppress-j", "suppress", "j", true, false, false, "always"),
   defineShortcut("save-all", "saveAll", "s", false, false, false, "always", { chord: "k" }),
 ];
 

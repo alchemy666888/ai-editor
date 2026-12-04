@@ -31,9 +31,14 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "Tab", ctrlKey: true, shiftKey: true })?.id).toBe("previousTab");
     expect(shortcut({ key: "PageDown", ctrlKey: true })?.id).toBe("nextTab");
     expect(shortcut({ key: "PageUp", ctrlKey: true })?.id).toBe("previousTab");
-    expect(shortcut({ key: "`", ctrlKey: true })?.id).toBe("toggleTerminal");
-    expect(shortcut({ key: "`", metaKey: true })?.id).toBe("toggleTerminal");
-    expect(shortcut({ key: "j", ctrlKey: true })?.id).toBe("suppress");
+    expect(shortcut({ key: "j", ctrlKey: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "J", ctrlKey: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", metaKey: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inEditor: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inField: true })?.id).toBe("toggleTerminal");
+    expect(shortcutFromKey({ key: "`", ctrlKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "`", metaKey: true })).toBeNull();
+    expect(shortcutFromKey({ key: "j", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcut({ key: "j", altKey: true, shiftKey: true, inEditor: true })?.id).toBe("validateJson");
     expect(shortcut({ key: "F", altKey: true, shiftKey: true })?.id).toBe("formatJson");
     expect(shortcutFromKey({ key: "f", altKey: true, shiftKey: true, inField: true })).toBeNull();
@@ -55,7 +60,10 @@ describe("browser shortcut capture", () => {
     expect(shortcutFromKey({ key: "a", inTerminal: true })).toBeNull();
     expect(shortcutFromKey({ key: "v", ctrlKey: true, inTerminal: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
-    expect(shortcut({ key: "`", ctrlKey: true, inTerminal: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", ctrlKey: true, inTerminal: true })?.id).toBe("toggleTerminal");
+    expect(shortcut({ key: "j", metaKey: true, inTerminal: true })?.id).toBe("toggleTerminal");
+    expect(shortcutFromKey({ key: "`", ctrlKey: true, inTerminal: true })).toMatchObject({ id: "terminalPassthrough", prevent: true, stop: false });
+    expect(shortcutFromKey({ key: "j", ctrlKey: true, shiftKey: true, inTerminal: true })).toBeNull();
   });
 
   it("parses go-to-line text and filters open names", () => {
@@ -78,7 +86,7 @@ function legacyShortcut(press: KeyPress): ShortcutDecision | null {
   const inEditor = Boolean(press.inEditor);
   const handled = (id: ShortcutId): ShortcutDecision => ({ id, prevent: true, stop: true });
   if (alt && mod && key.length === 1) return null;
-  if (mod && !shift && !alt && key === "`") return handled("toggleTerminal");
+  if (mod && !shift && !alt && lower === "j") return handled("toggleTerminal");
   if (press.inTerminal) {
     if (key === "F12" || (mod && shift && (lower === "i" || lower === "j"))) return null;
     if (mod && !alt && (lower === "c" || lower === "v" || lower === "x")) return null;
@@ -148,7 +156,7 @@ function legacyShortcut(press: KeyPress): ShortcutDecision | null {
     if (lower === "y" || shift) return handled("redo");
     return handled("undo");
   }
-  if (lower === "u" || lower === "e" || lower === "b" || lower === "r" || (lower === "j" && !shift)) return handled("suppress");
+  if (lower === "u" || lower === "e" || lower === "b" || lower === "r") return handled("suppress");
   return null;
 }
 
@@ -245,7 +253,7 @@ describe("shortcut overrides", () => {
     expect(primaryShortcut(bindings, "toggleComment")).toBe("Ctrl+/");
     expect(primaryShortcut(bindings, "findNext")).toBe("F3");
     expect(primaryShortcut(bindings, "findPrevious")).toBe("Shift+F3");
-    expect(primaryShortcut(bindings, "toggleTerminal")).toBe("Ctrl+`");
+    expect(primaryShortcut(bindings, "toggleTerminal")).toBe("Ctrl+J");
     expect(primaryShortcut(bindings, "validateJson")).toBe("Alt+Shift+J");
     expect(primaryShortcut(bindings, "formatJson")).toBe("Alt+Shift+F");
   });
