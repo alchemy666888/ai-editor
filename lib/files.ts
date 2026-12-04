@@ -48,6 +48,14 @@ export function decodeFile(bytes: Uint8Array): {
   }
 }
 
+export function stableFidelity(encoding: Encoding, lineEnding: LineEnding): { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> } | null {
+  if (encoding === "Unsupported" || lineEnding === "Mixed") return null;
+  return {
+    encoding: encoding === "UTF-8 BOM" ? "UTF-8 BOM" : "UTF-8",
+    lineEnding: lineEnding === "CRLF" ? "CRLF" : "LF",
+  };
+}
+
 export function encodeDocument(text: string, encoding: Exclude<Encoding, "Unsupported">, lineEnding: Exclude<LineEnding, "Mixed">): Uint8Array {
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const output = lineEnding === "CRLF" ? normalized.replace(/\n/g, "\r\n") : normalized;
