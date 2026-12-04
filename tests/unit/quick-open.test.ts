@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchQuickOpen, type QuickOpenEntry } from "../../lib/quick-open";
+import { QUICK_OPEN_DEFAULT_WIDTH, QUICK_OPEN_MIN_WIDTH, layoutQuickOpenWidth, matchQuickOpen, type QuickOpenEntry } from "../../lib/quick-open";
 import { filesFromLocalFolder, indexDirectory } from "../../lib/workspaces";
 import type { FileSystemDirectoryHandleLike, FileSystemFileHandleLike } from "../../lib/types";
 
@@ -53,6 +53,27 @@ function directory(name: string, children: Array<FileSystemFileHandleLike | File
     },
   };
 }
+
+describe("quick open width", () => {
+  it("keeps the wider default on a roomy screen and slides left only to stay in view", () => {
+    expect(layoutQuickOpenWidth(240, QUICK_OPEN_DEFAULT_WIDTH, 1440)).toEqual({ left: 240, width: 960 });
+    expect(layoutQuickOpenWidth(240, 1300, 1440)).toEqual({ left: 120, width: 1300 });
+    expect(layoutQuickOpenWidth(240, 5000, 1440)).toEqual({ left: 20, width: 1400 });
+  });
+
+  it("clamps to the minimum, or to the screen when that is smaller", () => {
+    expect(layoutQuickOpenWidth(240, 100, 1440)).toEqual({ left: 240, width: QUICK_OPEN_MIN_WIDTH });
+    expect(layoutQuickOpenWidth(20, QUICK_OPEN_DEFAULT_WIDTH, 390)).toEqual({ left: 20, width: 350 });
+    expect(layoutQuickOpenWidth(0, Number.NaN, 1440).width).toBe(QUICK_OPEN_MIN_WIDTH);
+  });
+
+  it("can show a saved width again after a narrower viewport", () => {
+    const preferred = { left: 240, width: 1100 };
+    const tight = layoutQuickOpenWidth(preferred.left, preferred.width, 800);
+    expect(tight).toEqual({ left: 20, width: 760 });
+    expect(layoutQuickOpenWidth(preferred.left, preferred.width, 1440)).toEqual(preferred);
+  });
+});
 
 describe("workspace indexing", () => {
   it("walks nested folders, skips dependency directories, and indexes every remaining file", async () => {
