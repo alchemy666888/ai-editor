@@ -1,6 +1,19 @@
 import type { EditorState } from "@codemirror/state";
 
-export type LanguageId = "text" | "javascript" | "typescript" | "json" | "html" | "css";
+export type LanguageId =
+  | "text"
+  | "javascript"
+  | "typescript"
+  | "json"
+  | "html"
+  | "css"
+  | "java"
+  | "xml"
+  | "sql"
+  | "shell"
+  | "markdown"
+  | "python"
+  | "jsp";
 export type LineEnding = "LF" | "CRLF" | "Mixed";
 export type Encoding = "UTF-8" | "UTF-8 BOM" | "Unsupported";
 

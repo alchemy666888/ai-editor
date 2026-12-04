@@ -5,12 +5,9 @@ import { Compartment, EditorSelection, EditorState, type Extension } from "@code
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKeymap, indentLess, indentMore, indentWithTab, insertBlankLine, moveLineDown, moveLineUp, redo, selectAll, selectLine, toggleComment, undo, undoSelection } from "@codemirror/commands";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
+import { languageExtension, languageLabel } from "@/lib/languages";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
 import { textFromBytes, type ContentFileRef, type ContentHit, type ContentRead } from "@/lib/content-search";
@@ -62,15 +59,6 @@ function id() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 }
 
-function languageExtension(language: LanguageId): Extension {
-  if (language === "javascript") return javascript({ jsx: true });
-  if (language === "typescript") return javascript({ typescript: true, jsx: true });
-  if (language === "json") return json();
-  if (language === "html") return html();
-  if (language === "css") return css();
-  return [];
-}
-
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -90,6 +78,7 @@ export default function NotepadApp() {
   const workspacesRef = useRef<Workspace[]>([]);
   const persistWarningRef = useRef(false);
   const wrapCompartmentsRef = useRef(new Map<string, Compartment>());
+  const languageCompartmentsRef = useRef(new Map<string, Compartment>());
   const autoSaveEnabledRef = useRef(true);
   const autoTimersRef = useRef(new Map<string, number>());
   const saveTailsRef = useRef(new Map<string, Promise<void>>());
@@ -152,12 +141,14 @@ export default function NotepadApp() {
   const makeState = useCallback((documentId: string, text: string, language: LanguageId, selection?: { anchor: number; head: number }, wrap = wordWrap) => {
     const wrapCompartment = wrapCompartmentsRef.current.get(documentId) ?? new Compartment();
     wrapCompartmentsRef.current.set(documentId, wrapCompartment);
+    const languageCompartment = languageCompartmentsRef.current.get(documentId) ?? new Compartment();
+    languageCompartmentsRef.current.set(documentId, languageCompartment);
     const extensions: Extension[] = [
       lineNumbers(),
       highlightActiveLine(),
       history(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-      languageExtension(language),
+      languageCompartment.of(languageExtension(language)),
       EditorState.allowMultipleSelections.of(true),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -227,8 +218,9 @@ export default function NotepadApp() {
       if (cancelled) return;
       if (recovered.length) {
         for (const item of recovered) {
-          const document = addDocument({ ...item, text: item.text, recovered: item.dirty || item.recovered });
-          document.state = makeState(document.id, item.text, item.language, item.selection);
+          const language = detectLanguage(item.name);
+          const document = addDocument({ ...item, text: item.text, language, recovered: item.dirty || item.recovered });
+          document.state = makeState(document.id, item.text, language, item.selection);
         }
         setMessage(`Recovered ${recovered.length} document${recovered.length === 1 ? "" : "s"}. Saved file access must be granted again.`);
       } else {
@@ -597,7 +589,16 @@ export default function NotepadApp() {
         const savedToNewFile = forceSaveAs || handle !== previousHandle;
         document.handle = handle;
         document.name = handle.name;
-        document.language = detectLanguage(handle.name);
+        const nextLanguage = detectLanguage(handle.name);
+        if (nextLanguage !== document.language) {
+          document.language = nextLanguage;
+          const compartment = languageCompartmentsRef.current.get(document.id);
+          if (compartment) {
+            const effect = compartment.reconfigure(languageExtension(nextLanguage));
+            if (document.id === activeIdRef.current && viewRef.current) viewRef.current.dispatch({ effects: effect });
+            else document.state = document.state.update({ effects: effect }).state;
+          }
+        }
         if (savedToNewFile) {
           document.workspaceId = undefined;
           document.relativePath = undefined;
@@ -677,6 +678,7 @@ export default function NotepadApp() {
     }
     documentsRef.current.splice(index, 1);
     wrapCompartmentsRef.current.delete(documentId);
+    languageCompartmentsRef.current.delete(documentId);
     setCloseTarget(null);
     if (!documentsRef.current.length) {
       addDocument();
@@ -1232,7 +1234,7 @@ export default function NotepadApp() {
         <button type="button" className="autosave" aria-pressed={autoSave} title={autoSave ? "Auto Save writes a file about a second after you stop typing, once that file has been saved." : "Auto Save is off"} onClick={() => setAutoSaveEnabled(!autoSave)}>{autoSave ? "Auto Save" : "Manual"}</button>
         <span>Ln {line?.number ?? 1}, Col {column}</span>
         <span>Sel {selection ? selection.to - selection.from : 0}</span>
-        <span>{active?.language === "text" ? "Normal text" : active?.language ?? "Text"}</span>
+        <span>{languageLabel(active?.language ?? "text")}</span>
         <span>{active?.encoding ?? "UTF-8"}</span>
         <span>{active?.lineEnding ?? "LF"}</span>
       </footer>

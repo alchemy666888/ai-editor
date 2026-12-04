@@ -28,7 +28,7 @@ npm run test:e2e
 
 - New, multi-file Open, Save, Save As, close confirmation, and duplicate basenames.
 - Per-tab CodeMirror state: contents, selection, scroll, syntax, and undo/redo history survive tab switches.
-- Line numbers/current line, status bar, indentation/outdentation, select all, word wrap, and JavaScript, TypeScript, JSON, HTML, and CSS highlighting.
+- Line numbers/current line, status bar, indentation/outdentation, select all, word wrap, and syntax highlighting chosen from the file extension: JavaScript, TypeScript, JSON, HTML, CSS, Java, XML, SQL, shell, Markdown, Python, and JSP.
 - Find Next/Previous, Replace, and one-undo-step Replace All with case, whole-word, ECMAScript regex, and wrap controls.
 - Direct local writes through the File System Access API, with file-input open and download export fallbacks. Status text distinguishes a direct write from an export.
 - UTF-8 with/without BOM and uniform LF/CRLF preservation. Mixed endings and invalid UTF-8 require an explicit conversion decision before overwrite.
