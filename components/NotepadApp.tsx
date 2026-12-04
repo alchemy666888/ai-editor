@@ -5,6 +5,7 @@ import { Compartment, EditorSelection, EditorState, type Extension } from "@code
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKeymap, indentLess, indentMore, indentWithTab, insertBlankLine, moveLineDown, moveLineUp, redo, selectAll, selectLine, toggleComment, undo, undoSelection } from "@codemirror/commands";
+import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { languageExtension, languageLabel } from "@/lib/languages";
@@ -149,6 +150,7 @@ export default function NotepadApp() {
       history(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       languageCompartment.of(languageExtension(language)),
+      columnEditing(),
       EditorState.allowMultipleSelections.of(true),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -1078,6 +1080,7 @@ export default function NotepadApp() {
   const selection = active?.state.selection.main;
   const line = active && selection ? active.state.doc.lineAt(selection.head) : null;
   const column = line && selection ? selection.head - line.from + 1 : 1;
+  const selectedCount = active ? selectedCharacterCount(active.state) : 0;
   void version;
 
   const menuButton = (label: string, children: React.ReactNode) => (
@@ -1233,7 +1236,7 @@ export default function NotepadApp() {
         <span className="message">{message}</span>
         <button type="button" className="autosave" aria-pressed={autoSave} title={autoSave ? "Auto Save writes a file about a second after you stop typing, once that file has been saved." : "Auto Save is off"} onClick={() => setAutoSaveEnabled(!autoSave)}>{autoSave ? "Auto Save" : "Manual"}</button>
         <span>Ln {line?.number ?? 1}, Col {column}</span>
-        <span>Sel {selection ? selection.to - selection.from : 0}</span>
+        <span>Sel {selectedCount}</span>
         <span>{languageLabel(active?.language ?? "text")}</span>
         <span>{active?.encoding ?? "UTF-8"}</span>
         <span>{active?.lineEnding ?? "LF"}</span>
