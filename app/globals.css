@@ -97,7 +97,15 @@ kbd { color: var(--muted); font: 12px inherit; padding-left: 20px; }
 .goto-bar input { width: 110px; height: 27px; padding: 3px 7px; border: 1px solid #9ea8b5; }
 .cm-scroller { overflow: auto; }
 .cm-gutters { background: #f3f5f7 !important; color: #89919d !important; border-right: 1px solid #d8dde4 !important; }
-.cm-activeLine { background: #fff7df !important; }
+/* The selection layer sits behind the text at a negative z-index. An
+   opaque line background hides it, so a double-clicked word looked like
+   only the pale active-line wash. Keep that wash behind the selection. */
+.cm-activeLine { background: transparent !important; position: relative; }
+.cm-activeLine::before { content: ""; position: absolute; z-index: -20; inset: 0; background: #fff7df; pointer-events: none; }
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background-color: #8eb7ff !important;
+}
 .cm-activeLineGutter { background: #e8ecf1 !important; color: #334155 !important; }
 .statusbar { display: grid; grid-template-columns: minmax(140px, 1fr) repeat(7, auto); min-height: 27px; background: #e9edf2; border-top: 1px solid #bac2cc; color: #3e4753; }
 .statusbar span, .statusbar .autosave { padding: 4px 10px; border-left: 1px solid #c9d0d8; white-space: nowrap; }
