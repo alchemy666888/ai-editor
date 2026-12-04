@@ -1,6 +1,10 @@
 import type { FileSystemDirectoryHandleLike, FileSystemFileHandleLike } from "./types";
 
-const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".next", "dist", "coverage", ".turbo", ".cache", "out"]);
+export const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", ".next", "dist", "coverage", ".turbo", ".cache", "out"]);
+
+export function pathContainsSkippedDirectory(relativePath: string) {
+  return relativePath.replaceAll("\\", "/").split("/").filter(Boolean).some((part) => SKIPPED_DIRECTORIES.has(part));
+}
 
 export interface WorkspaceFile {
   relativePath: string;
@@ -62,7 +66,7 @@ export function filesFromLocalFolder(files: File[]): { name: string; files: Work
     const full = (file.webkitRelativePath || file.name).replaceAll("\\", "/");
     const parts = full.split("/").filter(Boolean);
     const relativeParts = parts.length > 1 && parts[0] === rootName ? parts.slice(1) : parts;
-    if (relativeParts.some((part) => SKIPPED_DIRECTORIES.has(part))) return [];
+    if (pathContainsSkippedDirectory(relativeParts.join("/"))) return [];
     const name = relativeParts[relativeParts.length - 1] || file.name;
     return [{ relativePath: relativeParts.join("/") || name, name, file }];
   });

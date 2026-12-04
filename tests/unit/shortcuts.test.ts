@@ -14,6 +14,7 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "s", ctrlKey: true })).toMatchObject({ id: "save", prevent: true, stop: true });
     expect(shortcut({ key: "s", ctrlKey: true, shiftKey: true }).id).toBe("saveAs");
     expect(shortcut({ key: "f", metaKey: true }).id).toBe("find");
+    expect(shortcut({ key: "F", ctrlKey: true, shiftKey: true }).id).toBe("findInFiles");
     expect(shortcut({ key: "h", ctrlKey: true }).id).toBe("replace");
     expect(shortcut({ key: "p", ctrlKey: true }).id).toBe("quickOpen");
     expect(shortcut({ key: "o", ctrlKey: true, shiftKey: true }).id).toBe("openFolder");
@@ -40,6 +41,8 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "f", ctrlKey: true, inField: true }).id).toBe("find");
     expect(shortcutFromKey({ key: "/", ctrlKey: true, inEditor: true })).toBeNull();
     expect(shortcutFromKey({ key: "ArrowUp", altKey: true, inEditor: true })).toBeNull();
+    expect(shortcutFromKey({ key: "ArrowDown", altKey: true, shiftKey: true, inEditor: true })).toBeNull();
+    expect(shortcutFromKey({ key: "ArrowRight", altKey: true, shiftKey: true, inEditor: true })).toBeNull();
     expect(shortcut({ key: "ArrowUp", altKey: true }).id).toBe("moveLineUp");
     expect(shortcutFromKey({ key: "i", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(shortcutFromKey({ key: "s", ctrlKey: true, altKey: true })).toBeNull();

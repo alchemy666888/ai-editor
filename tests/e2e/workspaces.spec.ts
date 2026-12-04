@@ -135,6 +135,56 @@ test("Go to File returns focus when the file is already active", async ({ page }
   await expect.poll(() => page.locator(".cm-content").innerText()).toBe("alpha readme focused");
 });
 
+test("find in files shows matching lines for a workspace, a folder, or every workspace", async ({ page }) => {
+  await installFolders(page);
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 3 files in Alpha/)).toBeVisible();
+  await page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await expect(page.getByText(/Indexed 2 files in Beta/)).toBeVisible();
+
+  const sidebar = page.getByRole("complementary", { name: "Workspaces" });
+  await sidebar.locator(".workspace-card").filter({ hasText: "Alpha" }).getByRole("button", { name: "Find in files" }).click();
+  const dialog = page.getByRole("dialog", { name: "Find in files" });
+  await expect(dialog.getByLabel("Workspace filter").locator("option:checked")).toHaveText("Alpha");
+  const matches = dialog.getByRole("listbox", { name: "Matching lines" }).getByRole("option");
+  await dialog.getByLabel("Text to find").fill("app");
+  await expect(matches).toHaveCount(1);
+  await expect(matches).toContainText("Alpha/src/app.ts:1");
+  await expect(dialog).not.toContainText("skip me");
+
+  await dialog.getByLabel("Workspace filter").selectOption({ label: "All workspaces" });
+  await dialog.getByLabel("Folder").fill("src");
+  await expect(matches).toHaveCount(2);
+  await expect(matches.nth(0)).toContainText("Alpha/src/app.ts:1");
+  await expect(matches.nth(1)).toContainText("Beta/src/app.ts:1");
+
+  await dialog.getByLabel("Folder").fill("");
+  await dialog.getByLabel("Text to find").fill("alpha");
+  await expect(matches).toHaveCount(3);
+  await expect(matches.nth(0)).toContainText("Alpha/readme.txt:1");
+  await expect(matches.nth(0)).toContainText("alpha readme");
+
+  await dialog.getByLabel("Regular expression").check();
+  await dialog.getByLabel("Text to find").fill("^beta");
+  await expect(matches).toHaveCount(2);
+  await matches.filter({ hasText: "Beta/notes/beta.txt" }).click();
+  await expect.poll(() => page.locator(".cm-content").innerText()).toBe("beta note");
+  await expect(page.getByText("Sel 4", { exact: true })).toBeVisible();
+  await expect(page.getByText("Line 1 in Beta/notes/beta.txt.")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press("Control+Shift+F");
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box && box.x).toBeGreaterThanOrEqual(0);
+  expect(box && box.x + box.width).toBeLessThanOrEqual(390);
+  await dialog.getByLabel("Regular expression").check();
+  await dialog.getByLabel("Text to find").fill("(");
+  await expect(dialog.getByRole("alert")).toContainText("Invalid regular expression");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
 test("Save As detaches the tab from the original workspace path", async ({ page }) => {
   await installFolders(page);
   await page.evaluate(() => {

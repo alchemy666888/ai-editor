@@ -3,6 +3,7 @@ export type ShortcutId =
   | "saveAs"
   | "saveAll"
   | "find"
+  | "findInFiles"
   | "replace"
   | "findNext"
   | "findPrevious"
@@ -89,6 +90,7 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
   if (shift && (lower === "i" || lower === "j" || lower === "c") || key === "F12") return null;
 
   if (lower === "s" && !alt) return handled(shift ? "saveAs" : "save");
+  if (lower === "f" && shift) return handled("findInFiles");
   if (lower === "f") return handled("find");
   if (lower === "h") return handled("replace");
   if (lower === "p" && !shift) return handled("quickOpen");
