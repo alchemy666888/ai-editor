@@ -25,27 +25,83 @@ function isIdentifierChar(char: string, extraChars = ""): boolean {
   return extraChars.includes(char) || IDENTIFIER.test(char);
 }
 
+const graphemes = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+  : null;
+const COMBINING_MARK = /\p{M}/u;
+
+interface Grapheme {
+  start: number;
+  end: number;
+  kind: "id" | "space" | "other" | "break";
+}
+
 /**
 Range a double-click should cover inside one line. Identifier characters
 are letters, numbers, `_`, `$`, and any extra characters the language
-treats as part of a word. A click on the right half of a character uses
-`bias` -1 so the character under the pointer is included. The range never
-crosses onto another line.
+treats as part of a word. Expansion walks grapheme clusters, so a
+non-BMP letter and the combining marks attached to a letter stay inside
+the word. A click on the right half of a character uses `bias` -1 so the
+character under the pointer is included. The range never crosses onto
+another line.
 */
 export function doubleClickRange(text: string, index: number, extraChars = "", bias: -1 | 1 = 1): TextRange {
   if (!text.length) return { from: 0, to: 0 };
+  const parts = graphemeUnits(text, extraChars);
+  if (!parts.length) return { from: 0, to: 0 };
   let cursor = Math.max(0, Math.min(index, text.length));
   if (cursor === text.length) bias = -1;
   else if (cursor === 0) bias = 1;
-  if (bias < 0) cursor -= 1;
-  if (cursor < 0 || cursor >= text.length) return { from: Math.max(0, cursor), to: Math.max(0, cursor) };
-  const kind = tokenKind(text[cursor] ?? "", extraChars);
-  if (kind === "break") return { from: cursor, to: cursor };
-  let from = cursor;
-  let to = cursor + 1;
-  while (from > 0 && tokenKind(text[from - 1] ?? "", extraChars) === kind) from -= 1;
-  while (to < text.length && tokenKind(text[to] ?? "", extraChars) === kind) to += 1;
-  return { from, to };
+  let unit = parts.findIndex((part) => cursor >= part.start && cursor < part.end);
+  if (unit < 0) unit = parts.length - 1;
+  const atBoundary = parts[unit]?.start === cursor;
+  if (bias < 0 && atBoundary && unit > 0) unit -= 1;
+  const current = parts[unit];
+  if (!current || current.kind === "break") return { from: current?.start ?? 0, to: current?.start ?? 0 };
+  let from = unit;
+  let to = unit + 1;
+  while (from > 0 && parts[from - 1]?.kind === current.kind) from -= 1;
+  while (to < parts.length && parts[to]?.kind === current.kind) to += 1;
+  const start = parts[from];
+  const end = parts[to - 1];
+  if (!start || !end) return { from: current.start, to: current.end };
+  return { from: start.start, to: end.end };
+}
+
+function graphemeUnits(text: string, extraChars: string): Grapheme[] {
+  if (graphemes) {
+    const units: Grapheme[] = [];
+    for (const part of graphemes.segment(text)) {
+      const base = part.segment.codePointAt(0);
+      units.push({
+        start: part.index,
+        end: part.index + part.segment.length,
+        kind: tokenKind(base == null ? "" : String.fromCodePoint(base), extraChars),
+      });
+    }
+    return units;
+  }
+  const units: Grapheme[] = [];
+  for (let index = 0; index < text.length;) {
+    const base = text.codePointAt(index) ?? 0;
+    let end = index + codePointWidth(base);
+    while (end < text.length) {
+      const next = text.codePointAt(end) ?? 0;
+      if (!isMarkOrSelector(next)) break;
+      end += codePointWidth(next);
+    }
+    units.push({ start: index, end, kind: tokenKind(String.fromCodePoint(base), extraChars) });
+    index = end;
+  }
+  return units;
+}
+
+function codePointWidth(code: number) {
+  return code > 0xffff ? 2 : 1;
+}
+
+function isMarkOrSelector(code: number) {
+  return COMBINING_MARK.test(String.fromCodePoint(code)) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef);
 }
 
 function tokenKind(char: string, extraChars: string): "id" | "space" | "other" | "break" {
