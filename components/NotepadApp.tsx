@@ -17,6 +17,8 @@ import type { QuickOpenEntry } from "@/lib/quick-open";
 import { isRepeatableShortcut, keyContext, parseGoto, shortcutFromKey, type ShortcutId } from "@/lib/shortcuts";
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
+import OutlinePanel from "@/components/OutlinePanel";
+import outlineStyles from "@/components/outline-panel.module.css";
 import QuickOpen from "@/components/QuickOpen";
 
 declare global {
@@ -104,6 +106,7 @@ export default function NotepadApp() {
   const [ready, setReady] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState<SearchOptions>(initialSearch);
   const [replacement, setReplacement] = useState("");
@@ -786,6 +789,15 @@ export default function NotepadApp() {
     setMessage(`Line ${line.number}, column ${column + 1}.`);
   }, []);
 
+  const jumpToOutline = useCallback((lineNumber: number) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const docLine = view.state.doc.line(Math.min(Math.max(lineNumber, 1), view.state.doc.lines));
+    view.dispatch({ selection: { anchor: docLine.from }, scrollIntoView: true });
+    view.focus();
+    setMessage(`Line ${docLine.number}.`);
+  }, []);
+
   const cycleTabs = useCallback((direction: 1 | -1) => {
     const documents = documentsRef.current;
     if (documents.length < 2) return;
@@ -1056,6 +1068,7 @@ export default function NotepadApp() {
           </>)}
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
+            {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
         </nav>
@@ -1152,7 +1165,19 @@ export default function NotepadApp() {
         <label>Go to line <input ref={gotoInputRef} aria-label="Go to line" value={gotoValue} onChange={(event) => setGotoValue(event.target.value)} /></label>
       </form>}
 
-      <div ref={hostRef} className="editor-host" style={{ fontSize: editorFont }} aria-label="Document editor" />
+      <div className={outlineStyles.editorRow}>
+        <div ref={hostRef} className={`editor-host ${outlineStyles.editor}`} style={{ fontSize: editorFont }} aria-label="Document editor" />
+        {outlineOpen && (
+          <OutlinePanel
+            key={active?.id ?? "none"}
+            fileName={active?.name ?? ""}
+            source={active?.state.doc.toString() ?? ""}
+            activeLine={line?.number}
+            onJump={jumpToOutline}
+            onHide={() => setOutlineOpen(false)}
+          />
+        )}
+      </div>
       </div>
       </div>
 
