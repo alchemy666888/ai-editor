@@ -15,6 +15,14 @@ function childNames(symbol: OutlineSymbol, category: string): string[] {
   return names(symbol.groups, category);
 }
 
+function symbolCount(groups: OutlineGroup[]): number {
+  const walk = (symbols: OutlineSymbol[]): number => symbols.reduce(
+    (total, item) => total + 1 + walk(item.children) + item.groups.reduce((sum, group) => sum + walk(group.symbols), 0),
+    0,
+  );
+  return groups.reduce((total, group) => total + walk(group.symbols), 0);
+}
+
 describe("source outline", () => {
   it("groups Python classes, methods, functions, and fields", () => {
     const source = [
@@ -284,5 +292,35 @@ describe("source outline", () => {
     expect(outline.truncated).toBe(true);
     expect(names(outline.groups, "Functions")).toContain("early");
     expect(names(outline.groups, "Functions")).not.toContain("late");
+  });
+
+  it("keeps line numbers when a string escape is a physical newline", () => {
+    const javascript = 'const text = "line\\' + '\nline";\nfunction after() {}\n';
+    expect(findSymbol(buildOutline("app.js", javascript).groups, "Functions", "after").line).toBe(3);
+    const template = "const text = `line\\" + "\nline`;\nfunction after() {}\n";
+    expect(findSymbol(buildOutline("app.ts", template).groups, "Functions", "after").line).toBe(3);
+    const python = 'text = "line\\' + '\nline"\ndef after():\n    pass\n';
+    expect(findSymbol(buildOutline("app.py", python).groups, "Functions", "after").line).toBe(3);
+  });
+
+  it("does not treat a JSX closing tag as a regular expression", () => {
+    const source = "export const View = () => <div><span>Hello</span></div>;\nexport function after() {}\n";
+    expect(findSymbol(buildOutline("view.tsx", source).groups, "Functions", "after").line).toBe(2);
+  });
+
+  it("caps heading outlines and does not recurse through deep JSON", () => {
+    const markdown = buildOutline("big.md", "# h\n".repeat(20_000));
+    expect(markdown.truncated).toBe(true);
+    expect(symbolCount(markdown.groups)).toBe(400);
+    const html = buildOutline("big.html", "<h1>h</h1>\n".repeat(20_000));
+    expect(html.truncated).toBe(true);
+    expect(symbolCount(html.groups)).toBe(400);
+
+    const nestedArray = `${"[".repeat(5_000)}0${"]".repeat(5_000)}`;
+    expect(() => buildOutline("nested.json", nestedArray)).not.toThrow();
+    let nestedObject = "1";
+    for (let depth = 0; depth < 2_000; depth += 1) nestedObject = `{"k":${nestedObject}}`;
+    const deep = buildOutline("deep.json", nestedObject);
+    expect(names(deep.groups, "Fields")).toEqual(["k"]);
   });
 });

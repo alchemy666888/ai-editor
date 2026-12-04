@@ -248,6 +248,13 @@ function maskCode(source: string, java: boolean): string {
   const pushSpaces = (count: number) => {
     for (let n = 0; n < count; n += 1) out.push(" ");
   };
+  const maskEscape = (): void => {
+    const escaped = source[i + 1];
+    out.push(" ");
+    if (escaped === "\n") out.push("\n");
+    else if (escaped !== undefined) out.push(" ");
+    i += escaped === undefined ? 1 : 2;
+  };
 
   while (i < source.length) {
     const char = source[i];
@@ -281,8 +288,7 @@ function maskCode(source: string, java: boolean): string {
         continue;
       }
       if (char === "\\" && mode !== "triple") {
-        pushSpaces(Math.min(2, source.length - i));
-        i += 2;
+        maskEscape();
         continue;
       }
       out.push(char === "\n" ? "\n" : " ");
@@ -291,8 +297,7 @@ function maskCode(source: string, java: boolean): string {
     }
     if (mode === "tpl") {
       if (char === "\\") {
-        pushSpaces(Math.min(2, source.length - i));
-        i += 2;
+        maskEscape();
         continue;
       }
       if (char === "`") {
@@ -346,15 +351,23 @@ function maskCode(source: string, java: boolean): string {
       i += 1;
       continue;
     }
-    if (!java && char === "/" && regexLikely(out)) {
+    const jsxClose = char === "/" && out[out.length - 1] === "<" && /[A-Za-z>/]/.test(next);
+    if (!java && char === "/" && !jsxClose && regexLikely(out)) {
       out.push(" ");
       i += 1;
       let inClass = false;
       while (i < source.length) {
         const current = source[i];
-        if (current === "\\" ) {
-          pushSpaces(Math.min(2, source.length - i));
-          i += 2;
+        if (current === "\\") {
+          const escaped = source[i + 1];
+          out.push(" ");
+          if (escaped === "\n") {
+            out.push("\n");
+            i += 2;
+            break;
+          }
+          if (escaped !== undefined) out.push(" ");
+          i += escaped === undefined ? 1 : 2;
           continue;
         }
         if (current === "[" && !inClass) inClass = true;
@@ -365,9 +378,10 @@ function maskCode(source: string, java: boolean): string {
           break;
         } else if (current === "\n") {
           out.push("\n");
+          i += 1;
           break;
         }
-        out.push(current === "\n" ? "\n" : " ");
+        out.push(" ");
         i += 1;
       }
       while (i < source.length && /[a-z]/i.test(source[i])) {
@@ -748,9 +762,11 @@ function maskPython(source: string): string {
         continue;
       }
       if (char === "\\") {
+        const escaped = source[i + 1];
         out.push(" ");
-        out.push(" ");
-        i += 2;
+        if (escaped === "\n") out.push("\n");
+        else if (escaped !== undefined) out.push(" ");
+        i += escaped === undefined ? 1 : 2;
         continue;
       }
       out.push(char === "\n" ? "\n" : " ");
@@ -1041,7 +1057,7 @@ function parseJsp(source: string): ParseResult {
   const markup = source
     .replace(/<%[\s\S]*?%>/g, (block) => block.replace(/[^\n]/g, " "))
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => block.replace(/[^\n]/g, " "));
-  symbols.push(...htmlHeadings(markup));
+  symbols.push(...htmlHeadings(markup, budget));
   symbols.push(...scriptSymbols(source, budget));
   return { groups: groupSymbols(symbols), truncated: budget.truncated };
 }
@@ -1049,7 +1065,7 @@ function parseJsp(source: string): ParseResult {
 function parseHtml(source: string): ParseResult {
   const budget = new Budget();
   const markup = source.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => block.replace(/[^\n]/g, " "));
-  const symbols = [...scriptSymbols(source, budget), ...htmlHeadings(markup)];
+  const symbols = [...scriptSymbols(source, budget), ...htmlHeadings(markup, budget)];
   return { groups: groupSymbols(symbols), truncated: budget.truncated };
 }
 
@@ -1069,13 +1085,14 @@ function scriptSymbols(source: string, budget: Budget): OutlineSymbol[] {
   return symbols;
 }
 
-function htmlHeadings(source: string): OutlineSymbol[] {
+function htmlHeadings(source: string, budget: Budget): OutlineSymbol[] {
   const items: { name: string; line: number; level: number }[] = [];
   const headings = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
   let match: RegExpExecArray | null;
   while ((match = headings.exec(source))) {
     const name = decodeEntities(match[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
     if (!name) continue;
+    if (!budget.take()) break;
     items.push({ name: clip(name), line: lineNumberAt(source, match.index), level: Number(match[1]) });
   }
   return nestHeadings(items);
@@ -1105,11 +1122,13 @@ function nestHeadings(items: { name: string; line: number; level: number }[]): O
 }
 
 function parseMarkdown(source: string): ParseResult {
+  const budget = new Budget();
   const lines = source.split("\n");
   const items: { name: string; line: number; level: number }[] = [];
   let fenceChar = "";
   let fenceLength = 0;
   for (let index = 0; index < lines.length; index += 1) {
+    if (budget.truncated) break;
     const line = lines[index];
     const fence = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence && !/^\s{4,}/.test(line)) {
@@ -1126,6 +1145,7 @@ function parseMarkdown(source: string): ParseResult {
     if (fenceChar) continue;
     const atx = /^(\s{0,3})(#{1,6})\s+(\S.*?)\s*$/.exec(line);
     if (atx) {
+      if (!budget.take()) break;
       items.push({ level: atx[2].length, name: atx[3].replace(/\s+#+\s*$/, "").trim(), line: index + 1 });
       continue;
     }
@@ -1133,13 +1153,14 @@ function parseMarkdown(source: string): ParseResult {
     if (underline && line.trim() && /^(\s{0,3})(?:=+|-+)\s*$/.test(underline)) {
       const marks = underline.trim();
       if (marks.length >= 3 && /^(?:=+|-+)$/.test(marks)) {
+        if (!budget.take()) break;
         items.push({ level: marks.startsWith("=") ? 1 : 2, name: line.trim(), line: index + 1 });
         index += 1;
       }
     }
   }
   const roots = nestHeadings(items);
-  return { groups: roots.length ? [{ category: "Headings", symbols: roots }] : [], truncated: false };
+  return { groups: roots.length ? [{ category: "Headings", symbols: roots }] : [], truncated: budget.truncated };
 }
 
 const NESTING_AT_RULE = /^@(?:media|supports|container|layer|document|scope|keyframes)\b/i;
@@ -1265,6 +1286,33 @@ function parseJson(source: string): ParseResult {
     }
     return value;
   };
+  const skipContainer = (open: "{" | "[") => {
+    const closers = [open === "{" ? "}" : "]"];
+    while (closers.length && index < source.length) {
+      const char = source[index];
+      if (char === '"') {
+        readString();
+        continue;
+      }
+      if (char === "{") {
+        closers.push("}");
+        index += 1;
+        continue;
+      }
+      if (char === "[") {
+        closers.push("]");
+        index += 1;
+        continue;
+      }
+      if (char === closers[closers.length - 1]) {
+        closers.pop();
+        index += 1;
+        continue;
+      }
+      if (char === "\n") line += 1;
+      index += 1;
+    }
+  };
   const skipValue = () => {
     skip();
     const char = source[index];
@@ -1272,14 +1320,9 @@ function parseJson(source: string): ParseResult {
       readString();
       return;
     }
-    if (char === "{") {
+    if (char === "{" || char === "[") {
       index += 1;
-      parseObject(false);
-      return;
-    }
-    if (char === "[") {
-      index += 1;
-      parseArray(false);
+      skipContainer(char);
       return;
     }
     while (index < source.length && !/[\s,\]}]/.test(source[index])) index += 1;
@@ -1330,7 +1373,7 @@ function parseJson(source: string): ParseResult {
         index += 1;
         const node = symbol(`[${itemIndex}]`, "field", itemLine);
         if (remember(items, node, budget)) node.groups = groupSymbols(parseObject(true, depth + 1));
-        else parseObject(false, depth + 1);
+        else skipContainer("{");
       } else skipValue();
       itemIndex += 1;
       skip();
