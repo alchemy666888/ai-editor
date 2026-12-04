@@ -1272,7 +1272,7 @@ export default function NotepadApp() {
   return (
     <main className="app-shell" onClick={(event) => { if ((event.target as HTMLElement).closest(".menu-wrap") === null) setMenu(null); }}>
       <header>
-        <div className="titlebar"><span className="app-mark">N++</span><strong>{active?.dirty ? "• " : ""}{active?.name ?? "Notepad Web"}</strong><span className="local-badge">Local-first</span></div>
+        <div className="titlebar"><img className="app-mark" src="/header-mark.png" alt="" /><strong>{active?.dirty ? "• " : ""}{active?.name ?? "Notepad Web"}</strong><span className="local-badge">Local-first</span></div>
         <nav className="menubar" aria-label="Application menu">
           {menuButton("File", <>
             {item("New", () => addDocument(), primaryShortcut(shortcutBindings, "new"))}
