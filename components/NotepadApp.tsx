@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore, indentWithTab, redo, selectAll, undo } from "@codemirror/commands";
+import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKeymap, indentLess, indentMore, indentWithTab, insertBlankLine, moveLineDown, moveLineUp, redo, selectAll, selectLine, toggleComment, undo, undoSelection } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
-import { decodeFile, detectLanguage, encodeDocument } from "@/lib/files";
+import { allOccurrences, nextOccurrences } from "@/lib/editing";
+import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
+import { isRepeatableShortcut, keyContext, matchNames, parseGoto, shortcutFromKey, type ShortcutId } from "@/lib/shortcuts";
 import type { DocumentTab, Encoding, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
 
 declare global {
@@ -22,6 +24,24 @@ declare global {
 }
 
 const initialSearch: SearchOptions = { query: "", caseSensitive: false, wholeWord: false, regex: false, wrap: true };
+const AUTO_SAVE_DELAY_MS = 1000;
+const AUTO_SAVE_STORAGE_KEY = "notepad-web-auto-save";
+const EDITOR_FONT_MIN = 11;
+const EDITOR_FONT_MAX = 28;
+const EDITOR_FONT_DEFAULT = 15;
+
+type SaveMode = "manual" | "auto";
+
+interface ClosedDocument {
+  name: string;
+  text: string;
+  savedText: string;
+  dirty: boolean;
+  encoding: Encoding;
+  lineEnding: LineEnding;
+  language: LanguageId;
+  handle?: FileSystemFileHandleLike;
+}
 
 function id() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
@@ -48,7 +68,22 @@ export default function NotepadApp() {
   const untitledRef = useRef(1);
   const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const quickInputRef = useRef<HTMLInputElement>(null);
+  const gotoInputRef = useRef<HTMLInputElement>(null);
   const wrapCompartmentsRef = useRef(new Map<string, Compartment>());
+  const autoSaveEnabledRef = useRef(true);
+  const autoTimersRef = useRef(new Map<string, number>());
+  const saveTailsRef = useRef(new Map<string, Promise<void>>());
+  const saveDocumentRef = useRef<(document: DocumentTab, forceSaveAs: boolean, mode: SaveMode) => Promise<boolean>>(async () => false);
+  const scheduleAutoSaveRef = useRef<(documentId: string) => void>(() => undefined);
+  const flushAutoSaveRef = useRef<() => void>(() => undefined);
+  const runShortcutRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  const closedRef = useRef<ClosedDocument[]>([]);
+  const editorFontRef = useRef(EDITOR_FONT_DEFAULT);
+  const chordRef = useRef(false);
+  const chordTimerRef = useRef<number | null>(null);
   const [version, setVersion] = useState(0);
   const [activeId, setActiveId] = useState("");
   const [ready, setReady] = useState(false);
@@ -59,6 +94,13 @@ export default function NotepadApp() {
   const [replacement, setReplacement] = useState("");
   const [message, setMessage] = useState("Ready");
   const [closeTarget, setCloseTarget] = useState<string | null>(null);
+  const [autoSave, setAutoSave] = useState(true);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
+  const [quickIndex, setQuickIndex] = useState(0);
+  const [gotoOpen, setGotoOpen] = useState(false);
+  const [gotoValue, setGotoValue] = useState("");
+  const [editorFont, setEditorFont] = useState(EDITOR_FONT_DEFAULT);
 
   const active = documentsRef.current.find((document) => document.id === activeId);
 
@@ -107,6 +149,7 @@ export default function NotepadApp() {
         if (update.docChanged || update.selectionSet) {
           requestRender();
           scheduleRecovery();
+          if (update.docChanged) scheduleAutoSaveRef.current(documentId);
         }
       }),
     ];
@@ -264,19 +307,21 @@ export default function NotepadApp() {
     return { encoding, lineEnding };
   }, []);
 
-  const markSaved = useCallback((document: DocumentTab, fidelity: { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> }, destination: string) => {
-    document.savedText = document.state.doc.toString();
-    document.dirty = false;
-    document.recovered = false;
+  const markSaved = useCallback((document: DocumentTab, fidelity: { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> }, destination: string, writtenText: string) => {
+    const latest = document.id === activeIdRef.current && viewRef.current ? viewRef.current.state.doc.toString() : document.state.doc.toString();
+    document.savedText = writtenText;
+    document.dirty = latest !== writtenText;
+    document.recovered = document.dirty;
     document.encoding = fidelity.encoding;
     document.lineEnding = fidelity.lineEnding;
     document.notice = destination;
     setMessage(destination);
     requestRender();
     scheduleRecovery();
+    if (document.dirty) scheduleAutoSaveRef.current(document.id);
   }, [requestRender, scheduleRecovery]);
 
-  const downloadDocument = useCallback((document: DocumentTab, bytes: Uint8Array, fidelity: { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> }) => {
+  const downloadDocument = useCallback((document: DocumentTab, bytes: Uint8Array, fidelity: { encoding: Exclude<Encoding, "Unsupported">; lineEnding: Exclude<LineEnding, "Mixed"> }, writtenText: string) => {
     const copy = new Uint8Array(bytes);
     const url = URL.createObjectURL(new Blob([copy.buffer], { type: "text/plain;charset=utf-8" }));
     const anchor = window.document.createElement("a");
@@ -284,19 +329,27 @@ export default function NotepadApp() {
     anchor.download = document.name;
     anchor.click();
     URL.revokeObjectURL(url);
-    markSaved(document, fidelity, `Exported a new copy of ${document.name}; the browser did not grant direct file access.`);
+    markSaved(document, fidelity, `Exported a new copy of ${document.name}; the browser did not grant direct file access.`, writtenText);
     return true;
   }, [markSaved]);
 
-  const saveDocument = useCallback(async (document: DocumentTab, forceSaveAs = false): Promise<boolean> => {
-    document.state = document.id === activeIdRef.current && viewRef.current ? viewRef.current.state : document.state;
-    const fidelity = chooseFidelity(document);
+  const performSave = useCallback(async (document: DocumentTab, forceSaveAs = false, mode: SaveMode = "manual"): Promise<boolean> => {
+    if (document.id === activeIdRef.current && viewRef.current) document.state = viewRef.current.state;
+    if (mode === "manual") {
+      const pending = autoTimersRef.current.get(document.id);
+      if (pending) clearTimeout(pending);
+      autoTimersRef.current.delete(document.id);
+    }
+    if (mode === "auto" && (!document.dirty || !document.handle)) return false;
+    const fidelity = mode === "auto" ? stableFidelity(document.encoding, document.lineEnding) : chooseFidelity(document);
     if (!fidelity) {
-      setMessage("Save canceled; the document remains modified.");
+      if (mode === "manual") setMessage("Save canceled; the document remains modified.");
       return false;
     }
-    const bytes = encodeDocument(document.state.doc.toString(), fidelity.encoding, fidelity.lineEnding);
+    const writtenText = document.state.doc.toString();
+    const bytes = encodeDocument(writtenText, fidelity.encoding, fidelity.lineEnding);
     let handle = forceSaveAs ? undefined : document.handle;
+    if (mode === "auto" && !handle) return false;
     try {
       if (!handle && window.showSaveFilePicker) {
         handle = await window.showSaveFilePicker({ suggestedName: document.name });
@@ -313,10 +366,10 @@ export default function NotepadApp() {
         document.handle = handle;
         document.name = handle.name;
         document.language = detectLanguage(handle.name);
-        markSaved(document, fidelity, `Saved directly to ${handle.name}.`);
+        markSaved(document, fidelity, mode === "auto" ? `Auto-saved ${handle.name}.` : `Saved directly to ${handle.name}.`, writtenText);
         return true;
       }
-      return downloadDocument(document, bytes, fidelity);
+      return downloadDocument(document, bytes, fidelity, writtenText);
     } catch (error) {
       if ((error as DOMException)?.name === "AbortError") setMessage("Save As canceled; the document remains modified and recoverable.");
       else setMessage(`Save failed; edits are still safe in this tab: ${errorMessage(error)}`);
@@ -328,9 +381,63 @@ export default function NotepadApp() {
     }
   }, [chooseFidelity, downloadDocument, markSaved, requestRender, scheduleRecovery]);
 
+  saveDocumentRef.current = (document, forceSaveAs, mode) => {
+    const previous = saveTailsRef.current.get(document.id) ?? Promise.resolve();
+    const result = previous.then(() => performSave(document, forceSaveAs, mode), () => performSave(document, forceSaveAs, mode));
+    saveTailsRef.current.set(document.id, result.then(() => undefined, () => undefined));
+    return result;
+  };
+
+  const saveDocument = useCallback((document: DocumentTab, forceSaveAs = false) => saveDocumentRef.current(document, forceSaveAs, "manual"), []);
+
+  scheduleAutoSaveRef.current = (documentId: string) => {
+    const pending = autoTimersRef.current.get(documentId);
+    if (pending) clearTimeout(pending);
+    if (!autoSaveEnabledRef.current) return;
+    const document = documentsRef.current.find((item) => item.id === documentId);
+    if (!document?.dirty || !document.handle || !stableFidelity(document.encoding, document.lineEnding)) return;
+    autoTimersRef.current.set(documentId, window.setTimeout(() => {
+      autoTimersRef.current.delete(documentId);
+      if (!autoSaveEnabledRef.current) return;
+      const current = documentsRef.current.find((item) => item.id === documentId);
+      if (!current?.dirty || !current.handle) return;
+      void saveDocumentRef.current(current, false, "auto");
+    }, AUTO_SAVE_DELAY_MS));
+  };
+
+  flushAutoSaveRef.current = () => {
+    if (!autoSaveEnabledRef.current) return;
+    for (const document of documentsRef.current) {
+      if (!document.dirty || !document.handle || !stableFidelity(document.encoding, document.lineEnding)) continue;
+      const pending = autoTimersRef.current.get(document.id);
+      if (pending) clearTimeout(pending);
+      autoTimersRef.current.delete(document.id);
+      void saveDocumentRef.current(document, false, "auto");
+    }
+  };
+
   const removeDocument = useCallback((documentId: string) => {
     const index = documentsRef.current.findIndex((item) => item.id === documentId);
     if (index < 0) return;
+    const document = documentsRef.current[index];
+    if (!document) return;
+    const pending = autoTimersRef.current.get(documentId);
+    if (pending) clearTimeout(pending);
+    autoTimersRef.current.delete(documentId);
+    const text = document.id === activeIdRef.current && viewRef.current ? viewRef.current.state.doc.toString() : document.state.doc.toString();
+    if (text || document.dirty || document.handle) {
+      closedRef.current.unshift({
+        name: document.name,
+        text,
+        savedText: document.savedText,
+        dirty: text !== document.savedText,
+        encoding: document.encoding,
+        lineEnding: document.lineEnding,
+        language: document.language,
+        handle: document.handle,
+      });
+      closedRef.current.splice(15);
+    }
     documentsRef.current.splice(index, 1);
     wrapCompartmentsRef.current.delete(documentId);
     setCloseTarget(null);
@@ -423,22 +530,315 @@ export default function NotepadApp() {
     setMessage(`Word wrap ${next ? "enabled" : "disabled"}.`);
   }, [wordWrap]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const modifier = event.ctrlKey || event.metaKey;
-      if (!modifier) return;
-      const key = event.key.toLowerCase();
-      if (key === "n") { event.preventDefault(); addDocument(); }
-      else if (key === "o") { event.preventDefault(); void openFiles(); }
-      else if (key === "s") { event.preventDefault(); if (active) void saveDocument(active, event.shiftKey); }
-      else if (key === "f") { event.preventDefault(); setSearchOpen(true); }
-      else if (key === "h") { event.preventDefault(); setSearchOpen(true); }
-      else if (key === "g") { event.preventDefault(); runFind(event.shiftKey ? "previous" : "next"); }
-      else if (key === "w") { event.preventDefault(); if (active) requestClose(active.id); }
+  const setAutoSaveEnabled = useCallback((next: boolean) => {
+    autoSaveEnabledRef.current = next;
+    setAutoSave(next);
+    try { localStorage.setItem(AUTO_SAVE_STORAGE_KEY, next ? "on" : "off"); } catch { /* storage unavailable */ }
+    if (!next) {
+      for (const timer of autoTimersRef.current.values()) clearTimeout(timer);
+      autoTimersRef.current.clear();
+      setMessage("Auto Save off. Use Ctrl+S to write the current file.");
+      return;
+    }
+    setMessage("Auto Save on. A saved file is written about a second after you stop typing.");
+    flushAutoSaveRef.current();
+  }, []);
+
+  const focusFindInput = useCallback((replace: boolean) => {
+    requestAnimationFrame(() => {
+      const input = replace ? replaceInputRef.current : findInputRef.current;
+      input?.focus();
+      input?.select();
+    });
+  }, []);
+
+  const openFind = useCallback((replace = false) => {
+    const view = viewRef.current;
+    if (view) {
+      const selection = view.state.selection.main;
+      const selected = view.state.sliceDoc(selection.from, selection.to);
+      if (selected && !selected.includes("\n")) setSearch((current) => ({ ...current, query: selected }));
+    }
+    setMenu(null);
+    setQuickOpen(false);
+    setGotoOpen(false);
+    setSearchOpen(true);
+    focusFindInput(replace);
+  }, [focusFindInput]);
+
+  const openQuickOpen = useCallback(() => {
+    setMenu(null);
+    setSearchOpen(false);
+    setGotoOpen(false);
+    setQuickQuery("");
+    setQuickIndex(0);
+    setQuickOpen(true);
+    requestAnimationFrame(() => quickInputRef.current?.focus());
+  }, []);
+
+  const openGoto = useCallback(() => {
+    const view = viewRef.current;
+    const line = view ? view.state.doc.lineAt(view.state.selection.main.head).number : 1;
+    setMenu(null);
+    setQuickOpen(false);
+    setGotoValue(String(line));
+    setGotoOpen(true);
+    requestAnimationFrame(() => {
+      gotoInputRef.current?.focus();
+      gotoInputRef.current?.select();
+    });
+  }, []);
+
+  const jumpTo = useCallback((value: string) => {
+    const view = viewRef.current;
+    const parsed = parseGoto(value);
+    if (!view || !parsed) {
+      setMessage("Enter a line number, or line:column.");
+      return;
+    }
+    const line = view.state.doc.line(Math.min(parsed.line, view.state.doc.lines));
+    const column = Math.min(parsed.column - 1, line.length);
+    view.dispatch({ selection: { anchor: line.from + column }, scrollIntoView: true });
+    view.focus();
+    setGotoOpen(false);
+    setMessage(`Line ${line.number}, column ${column + 1}.`);
+  }, []);
+
+  const cycleTabs = useCallback((direction: 1 | -1) => {
+    const documents = documentsRef.current;
+    if (documents.length < 2) return;
+    const index = documents.findIndex((document) => document.id === activeIdRef.current);
+    const next = documents[(index + direction + documents.length) % documents.length];
+    if (next) switchDocument(next.id);
+  }, [switchDocument]);
+
+  const saveAll = useCallback(async () => {
+    const documents = documentsRef.current.filter((document) => document.dirty);
+    if (!documents.length) {
+      setMessage("All open files are already saved.");
+      return;
+    }
+    let saved = 0;
+    for (const document of documents) {
+      const mode: SaveMode = document.handle && stableFidelity(document.encoding, document.lineEnding) ? "auto" : "manual";
+      if (await saveDocumentRef.current(document, false, mode)) saved += 1;
+      else if (mode === "manual") break;
+    }
+    setMessage(saved ? `Saved ${saved} file${saved === 1 ? "" : "s"}.` : "Nothing was saved.");
+  }, []);
+
+  const reopenClosed = useCallback(() => {
+    const snapshot = closedRef.current.shift();
+    if (!snapshot) {
+      setMessage("Nothing to reopen.");
+      return;
+    }
+    addDocument({ ...snapshot, text: snapshot.text, recovered: snapshot.dirty });
+    setMessage(`Reopened ${snapshot.name}.`);
+  }, [addDocument]);
+
+  const selectRanges = useCallback((view: EditorView, ranges: { from: number; to: number }[]) => {
+    const ordered = [...ranges].sort((left, right) => left.from - right.from || left.to - right.to);
+    const added = ranges[ranges.length - 1];
+    const main = Math.max(0, ordered.findIndex((range) => range.from === added?.from && range.to === added?.to));
+    view.dispatch({
+      selection: EditorSelection.create(ordered.map((range) => EditorSelection.range(range.from, range.to)), main),
+      scrollIntoView: true,
+    });
+    view.focus();
+  }, []);
+
+  const insertLineAbove = useCallback((view: EditorView) => {
+    const line = view.state.doc.lineAt(view.state.selection.main.from);
+    view.dispatch({ changes: { from: line.from, insert: "\n" }, selection: { anchor: line.from }, scrollIntoView: true });
+    view.focus();
+  }, []);
+
+  const changeFont = useCallback((next: number) => {
+    const size = Math.min(EDITOR_FONT_MAX, Math.max(EDITOR_FONT_MIN, next));
+    editorFontRef.current = size;
+    setEditorFont(size);
+    setMessage(size === EDITOR_FONT_DEFAULT ? "Editor font reset." : `Editor font ${size}px.`);
+  }, []);
+
+  const clearChord = useCallback(() => {
+    chordRef.current = false;
+    if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
+    chordTimerRef.current = null;
+  }, []);
+
+  runShortcutRef.current = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
+    const context = keyContext(event.target);
+    const mod = event.ctrlKey || event.metaKey;
+
+    if (event.key === "Escape" && !mod && !event.altKey) {
+      if (chordRef.current) {
+        clearChord();
+        event.preventDefault();
+        setMessage("Ready");
+        return;
+      }
+      if (quickOpen) { event.preventDefault(); event.stopPropagation(); setQuickOpen(false); viewRef.current?.focus(); return; }
+      if (gotoOpen) { event.preventDefault(); event.stopPropagation(); setGotoOpen(false); viewRef.current?.focus(); return; }
+      if (closeTarget) { event.preventDefault(); event.stopPropagation(); setCloseTarget(null); return; }
+      if (searchOpen) { event.preventDefault(); event.stopPropagation(); setSearchOpen(false); viewRef.current?.focus(); return; }
+      if (menu) { event.preventDefault(); setMenu(null); return; }
+      return;
+    }
+
+    if (quickOpen && !mod && !event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const matches = matchNames(documentsRef.current, quickQuery);
+      if (!matches.length) return;
+      const selected = Math.min(quickIndex, matches.length - 1);
+      if (event.key === "ArrowDown") setQuickIndex(Math.min(matches.length - 1, selected + 1));
+      else if (event.key === "ArrowUp") setQuickIndex(Math.max(0, selected - 1));
+      else if (matches[selected]) {
+        switchDocument(matches[selected].id);
+        setQuickOpen(false);
+      }
+      return;
+    }
+
+    if (gotoOpen && !mod && event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      jumpTo(gotoValue);
+      return;
+    }
+
+    if (chordRef.current) {
+      clearChord();
+      if (event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        void saveAll();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    const decision = shortcutFromKey({
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      ...context,
+    });
+    if (!decision) return;
+    if (event.repeat && !isRepeatableShortcut(decision.id)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (decision.prevent) event.preventDefault();
+    if (decision.stop) event.stopPropagation();
+
+    if (closeTarget && decision.id !== "save" && decision.id !== "saveAs") return;
+    const current = documentsRef.current.find((document) => document.id === activeIdRef.current) ?? null;
+    const view = viewRef.current;
+    const run = (command: (editor: EditorView) => boolean | void) => {
+      if (view) command(view);
+      view?.focus();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, addDocument, openFiles, requestClose, runFind, saveDocument]);
+    const commands: Partial<Record<ShortcutId, () => void>> = {
+      save: () => {
+        const target = closeTarget ? documentsRef.current.find((document) => document.id === closeTarget) ?? current : current;
+        if (!target) return;
+        void saveDocumentRef.current(target, false, "manual").then((saved) => {
+          if (saved && closeTarget === target.id) removeDocument(target.id);
+        });
+      },
+      saveAs: () => { if (current) void saveDocument(current, true); },
+      saveAll: () => { void saveAll(); },
+      find: () => openFind(false),
+      replace: () => openFind(true),
+      findNext: () => runFind("next"),
+      findPrevious: () => runFind("previous"),
+      goto: () => openGoto(),
+      new: () => addDocument(),
+      open: () => { void openFiles(); },
+      quickOpen: () => { if (quickOpen) { setQuickOpen(false); view?.focus(); } else openQuickOpen(); },
+      close: () => { if (current) requestClose(current.id); },
+      reopenClosed: () => reopenClosed(),
+      nextTab: () => cycleTabs(1),
+      previousTab: () => cycleTabs(-1),
+      selectNext: () => run((editor) => {
+        const next = nextOccurrences(editor.state.doc.toString(), editor.state.selection.ranges.map((range) => ({ from: range.from, to: range.to })));
+        if (next) selectRanges(editor, next);
+        else setMessage("No other occurrence.");
+      }),
+      selectAllOccurrences: () => run((editor) => {
+        const main = editor.state.selection.main;
+        const matches = allOccurrences(editor.state.doc.toString(), { from: main.from, to: main.to });
+        if (matches) selectRanges(editor, matches);
+      }),
+      selectLine: () => run(selectLine),
+      selectAll: () => run(selectAll),
+      toggleComment: () => run(toggleComment),
+      moveLineUp: () => run(moveLineUp),
+      moveLineDown: () => run(moveLineDown),
+      copyLineUp: () => run(copyLineUp),
+      copyLineDown: () => run(copyLineDown),
+      deleteLine: () => run(deleteLine),
+      insertLineBelow: () => run(insertBlankLine),
+      insertLineAbove: () => run(insertLineAbove),
+      undo: () => run(undo),
+      redo: () => run(redo),
+      undoSelection: () => run(undoSelection),
+      zoomIn: () => changeFont(editorFontRef.current + 1),
+      zoomOut: () => changeFont(editorFontRef.current - 1),
+      zoomReset: () => changeFont(EDITOR_FONT_DEFAULT),
+      chord: () => {
+        chordRef.current = true;
+        if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
+        chordTimerRef.current = window.setTimeout(() => { chordRef.current = false; }, 1600);
+        setMessage("Ctrl+K — press S to save all open files.");
+      },
+      suppress: () => {
+        const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
+        const newTab = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t" && !event.shiftKey;
+        if (reload) setMessage("Reload is turned off in this tab. Auto Save keeps writable files up to date.");
+        else if (newTab) setMessage("New browser tab is turned off here. Ctrl+N opens a document.");
+      },
+    };
+    commands[decision.id]?.();
+    if (decision.id !== "find" && decision.id !== "replace" && decision.id !== "goto" && decision.id !== "quickOpen" && decision.id !== "chord") setMenu(null);
+  };
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(AUTO_SAVE_STORAGE_KEY) === "off") {
+        autoSaveEnabledRef.current = false;
+        setAutoSave(false);
+      }
+    } catch { /* storage unavailable */ }
+  }, []);
+
+  useEffect(() => {
+    const flush = () => flushAutoSaveRef.current();
+    const onHide = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("blur", flush);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("blur", flush);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => runShortcutRef.current(event);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
 
   const selection = active?.state.selection.main;
   const line = active && selection ? active.state.doc.lineAt(selection.head) : null;
@@ -463,23 +863,33 @@ export default function NotepadApp() {
           {menuButton("File", <>
             {item("New", () => addDocument(), "Ctrl+N")}
             {item("Open…", () => void openFiles(), "Ctrl+O")}
+            {item("Quick Open…", openQuickOpen, "Ctrl+P")}
             {item("Save", () => active && void saveDocument(active), "Ctrl+S")}
             {item("Save As…", () => active && void saveDocument(active, true), "Ctrl+Shift+S")}
+            {item("Save All", () => void saveAll(), "Ctrl+K S")}
+            {item("Reopen Closed", reopenClosed, "Ctrl+Shift+T")}
             {item("Close", () => active && requestClose(active.id), "Ctrl+W")}
           </>)}
           {menuButton("Edit", <>
             {item("Undo", () => runEditorCommand(undo), "Ctrl+Z")}
             {item("Redo", () => runEditorCommand(redo), "Ctrl+Y")}
             {item("Select All", () => runEditorCommand(selectAll), "Ctrl+A")}
+            {item("Select Line", () => runEditorCommand(selectLine), "Ctrl+L")}
+            {item("Toggle Line Comment", () => runEditorCommand(toggleComment), "Ctrl+/")}
             {item("Indent", () => runEditorCommand(indentMore), "Tab")}
             {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
           </>)}
           {menuButton("Search", <>
-            {item("Find / Replace…", () => { setSearchOpen(true); setMenu(null); }, "Ctrl+F")}
-            {item("Find Next", () => runFind("next"), "Ctrl+G")}
-            {item("Find Previous", () => runFind("previous"), "Ctrl+Shift+G")}
+            {item("Find…", () => openFind(false), "Ctrl+F")}
+            {item("Replace…", () => openFind(true), "Ctrl+H")}
+            {item("Find Next", () => runFind("next"), "F3")}
+            {item("Find Previous", () => runFind("previous"), "Shift+F3")}
+            {item("Go to Line…", openGoto, "Ctrl+G")}
           </>)}
-          {menuButton("View", <>{item("Word wrap", toggleWrap, "", wordWrap)}</>)}
+          {menuButton("View", <>
+            {item("Word wrap", toggleWrap, "", wordWrap)}
+            {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
+          </>)}
         </nav>
         <div className="toolbar" aria-label="Toolbar">
           <button aria-label="New document" title="New" onClick={() => addDocument()}>＋</button>
@@ -515,8 +925,8 @@ export default function NotepadApp() {
 
       {searchOpen && <section className="search-panel" aria-label="Find and replace">
         <div className="search-fields">
-          <label>Find <input autoFocus value={search.query} onChange={(event) => setSearch({ ...search, query: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") runFind(event.shiftKey ? "previous" : "next"); }} /></label>
-          <label>Replace <input value={replacement} onChange={(event) => setReplacement(event.target.value)} /></label>
+          <label>Find <input ref={findInputRef} value={search.query} onChange={(event) => setSearch({ ...search, query: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") runFind(event.shiftKey ? "previous" : "next"); }} /></label>
+          <label>Replace <input ref={replaceInputRef} value={replacement} onChange={(event) => setReplacement(event.target.value)} /></label>
         </div>
         <div className="search-actions">
           <button onClick={() => runFind("next")}>Find Next</button>
@@ -533,10 +943,31 @@ export default function NotepadApp() {
         <button className="panel-close" aria-label="Close search panel" onClick={() => { setSearchOpen(false); viewRef.current?.focus(); }}>×</button>
       </section>}
 
-      <div ref={hostRef} className="editor-host" aria-label="Document editor" />
+      {quickOpen && (() => {
+        const matches = matchNames(documentsRef.current, quickQuery);
+        const selected = Math.min(quickIndex, Math.max(0, matches.length - 1));
+        return <div className="quick-open" role="dialog" aria-label="Quick open">
+          <input ref={quickInputRef} aria-label="Quick open files" placeholder="Type a file name" value={quickQuery} onChange={(event) => { setQuickQuery(event.target.value); setQuickIndex(0); }} />
+          <ul role="listbox" aria-label="Open documents">
+            {matches.map((document, index) => (
+              <li key={document.id} role="option" aria-selected={index === selected} className={index === selected ? "selected" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => { switchDocument(document.id); setQuickOpen(false); }}>
+                <span>{document.dirty ? "● " : ""}{document.name}</span>
+              </li>
+            ))}
+            {!matches.length && <li className="empty">No matching document</li>}
+          </ul>
+        </div>;
+      })()}
+
+      {gotoOpen && <form className="goto-bar" onSubmit={(event) => { event.preventDefault(); jumpTo(gotoValue); }}>
+        <label>Go to line <input ref={gotoInputRef} aria-label="Go to line" value={gotoValue} onChange={(event) => setGotoValue(event.target.value)} /></label>
+      </form>}
+
+      <div ref={hostRef} className="editor-host" style={{ fontSize: editorFont }} aria-label="Document editor" />
 
       <footer className="statusbar">
         <span className="message">{message}</span>
+        <button type="button" className="autosave" aria-pressed={autoSave} title={autoSave ? "Auto Save writes a file about a second after you stop typing, once that file has been saved." : "Auto Save is off"} onClick={() => setAutoSaveEnabled(!autoSave)}>{autoSave ? "Auto Save" : "Manual"}</button>
         <span>Ln {line?.number ?? 1}, Col {column}</span>
         <span>Sel {selection ? selection.to - selection.from : 0}</span>
         <span>{active?.language === "text" ? "Normal text" : active?.language ?? "Text"}</span>
