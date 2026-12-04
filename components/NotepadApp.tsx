@@ -6,6 +6,7 @@ import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirro
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKeymap, indentLess, indentMore, indentWithTab, insertBlankLine, moveLineDown, moveLineUp, redo, selectAll, selectLine, toggleComment, undo, undoSelection } from "@codemirror/commands";
 import { columnEditing, selectedCharacterCount } from "@/lib/column";
+import { wordClickSelection } from "@/lib/word-click";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { documentLocation, formatJson, jsonFailureSummary, jsonSlice, validateJson } from "@/lib/json";
@@ -155,6 +156,7 @@ export default function NotepadApp() {
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       languageCompartment.of(languageExtension(language)),
       columnEditing(),
+      wordClickSelection(),
       EditorState.allowMultipleSelections.of(true),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
