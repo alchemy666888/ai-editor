@@ -31,7 +31,7 @@ npm run test:e2e
 - Line numbers/current line, status bar, indentation/outdentation, select all, word wrap, and syntax highlighting chosen from the file extension: JavaScript, TypeScript, JSON, HTML, CSS, Java, XML, SQL, shell, Markdown, Python, and JSP.
 - Alt or Option drag selects a rectangular column. Typing replaces that block on every line, and Backspace or Delete removes it. Shift+Alt+arrow extends the same block from the keyboard.
 - Find Next/Previous, Replace, and one-undo-step Replace All with case, whole-word, ECMAScript regex, and wrap controls.
-- Validate JSON (Alt+Shift+J) and format JSON (Alt+Shift+F) from the JSON menu. A selection is checked on its own; otherwise the whole buffer is used, including files that are not `.json`. Invalid JSON is left unchanged, and the status bar reports the parser error with a line and column when the parser gives a position.
+- Validate JSON (Alt+Shift+J) and format JSON (Alt+Shift+F) from the JSON menu. A selection is checked on its own; otherwise the whole buffer is used, including files that are not `.json`. Formatting changes whitespace only, so number literals such as large integers and `1e400` stay exactly as written. Invalid JSON is left unchanged, and the status bar reports the parser error with a line and column when the parser gives a position.
 - Direct local writes through the File System Access API, with file-input open and download export fallbacks. Status text distinguishes a direct write from an export.
 - UTF-8 with/without BOM and uniform LF/CRLF preservation. Mixed endings and invalid UTF-8 require an explicit conversion decision before overwrite.
 - IndexedDB recovery of open tabs and dirty drafts after reload. A recovered badge is distinct from a successful disk save.
