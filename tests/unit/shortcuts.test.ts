@@ -31,6 +31,9 @@ describe("browser shortcut capture", () => {
     expect(shortcut({ key: "Tab", ctrlKey: true, shiftKey: true }).id).toBe("previousTab");
     expect(shortcut({ key: "PageDown", ctrlKey: true }).id).toBe("nextTab");
     expect(shortcut({ key: "PageUp", ctrlKey: true }).id).toBe("previousTab");
+    expect(shortcut({ key: "j", altKey: true, shiftKey: true, inEditor: true }).id).toBe("validateJson");
+    expect(shortcut({ key: "F", altKey: true, shiftKey: true }).id).toBe("formatJson");
+    expect(shortcutFromKey({ key: "f", altKey: true, shiftKey: true, inField: true })).toBeNull();
   });
 
   it("leaves native editing keys to the focused field or the editor", () => {
