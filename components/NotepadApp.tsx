@@ -8,6 +8,7 @@ import { copyLineDown, copyLineUp, defaultKeymap, deleteLine, history, historyKe
 import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
+import { documentLocation, formatJson, jsonFailureSummary, jsonSlice, validateJson } from "@/lib/json";
 import { languageExtension, languageLabel } from "@/lib/languages";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
 import { loadRecovery, saveRecovery } from "@/lib/recovery";
@@ -923,6 +924,47 @@ export default function NotepadApp() {
     setMessage(size === EDITOR_FONT_DEFAULT ? "Editor font reset." : `Editor font ${size}px.`);
   }, []);
 
+  const applyJson = useCallback((action: "validate" | "format") => {
+    const view = viewRef.current;
+    if (!view) return;
+    setMenu(null);
+    const full = view.state.doc.toString();
+    const main = view.state.selection.main;
+    const slice = jsonSlice(full, { from: main.from, to: main.to });
+    if (action === "validate") {
+      const result = validateJson(slice.text);
+      if (!result.ok) {
+        const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+        if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+        setMessage(jsonFailureSummary(result, slice.scope, location));
+      } else {
+        setMessage(slice.scope === "selection" ? "Selection is valid JSON." : "Valid JSON.");
+      }
+      view.focus();
+      return;
+    }
+    const result = formatJson(slice.text);
+    if (!result.ok) {
+      const location = result.location ? documentLocation(full, slice.from, result.location) : undefined;
+      if (location) view.dispatch({ selection: { anchor: location.index }, scrollIntoView: true });
+      setMessage(jsonFailureSummary(result, slice.scope, location));
+      view.focus();
+      return;
+    }
+    if (!result.changed) {
+      setMessage(slice.scope === "selection" ? "Selection is already formatted." : "JSON is already formatted.");
+      view.focus();
+      return;
+    }
+    view.dispatch({
+      changes: { from: slice.from, to: slice.to, insert: result.text },
+      selection: { anchor: slice.from },
+      scrollIntoView: true,
+    });
+    setMessage(slice.scope === "selection" ? "Formatted the JSON selection." : "Formatted JSON.");
+    view.focus();
+  }, []);
+
   const clearChord = useCallback(() => {
     chordRef.current = false;
     if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
@@ -1044,6 +1086,8 @@ export default function NotepadApp() {
       zoomIn: () => changeFont(editorFontRef.current + 1),
       zoomOut: () => changeFont(editorFontRef.current - 1),
       zoomReset: () => changeFont(EDITOR_FONT_DEFAULT),
+      validateJson: () => applyJson("validate"),
+      formatJson: () => applyJson("format"),
       chord: () => {
         chordRef.current = true;
         if (chordTimerRef.current) clearTimeout(chordTimerRef.current);
@@ -1129,6 +1173,10 @@ export default function NotepadApp() {
             {item("Toggle Line Comment", () => runEditorCommand(toggleComment), "Ctrl+/")}
             {item("Indent", () => runEditorCommand(indentMore), "Tab")}
             {item("Outdent", () => runEditorCommand(indentLess), "Shift+Tab")}
+          </>)}
+          {menuButton("JSON", <>
+            {item("Validate JSON", () => applyJson("validate"), "Alt+Shift+J")}
+            {item("Format JSON", () => applyJson("format"), "Alt+Shift+F")}
           </>)}
           {menuButton("Search", <>
             {item("Find…", () => openFind(false), "Ctrl+F")}

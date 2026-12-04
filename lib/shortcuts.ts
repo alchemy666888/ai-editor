@@ -34,6 +34,8 @@ export type ShortcutId =
   | "zoomIn"
   | "zoomOut"
   | "zoomReset"
+  | "validateJson"
+  | "formatJson"
   | "chord"
   | "suppress";
 
@@ -82,6 +84,11 @@ export function shortcutFromKey(press: KeyPress): ShortcutDecision | null {
     if (inEditor) return null;
     if (key === "ArrowUp") return handled(shift ? "copyLineUp" : "moveLineUp");
     return handled(shift ? "copyLineDown" : "moveLineDown");
+  }
+
+  if (!mod && alt && shift && (lower === "j" || lower === "f")) {
+    if (inField) return null;
+    return handled(lower === "j" ? "validateJson" : "formatJson");
   }
 
   if (!mod) return null;
