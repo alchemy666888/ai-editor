@@ -1248,7 +1248,7 @@ export default function NotepadApp() {
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
-            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, "Ctrl+`", terminalOpen)}
+            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, "Ctrl+J", terminalOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
         </nav>
@@ -1266,7 +1266,7 @@ export default function NotepadApp() {
           <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
           <button className="text-tool" aria-label="Git" title="Git for the open workspace" onClick={() => openGit()}>Git</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
-          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+`)" onClick={toggleTerminalPanel}>&gt;_</button>
+          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+J)" onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
