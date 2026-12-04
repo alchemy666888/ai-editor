@@ -9,6 +9,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
+import { columnEditing, selectedCharacterCount } from "@/lib/column";
 import { allOccurrences, nextOccurrences } from "@/lib/editing";
 import { decodeFile, detectLanguage, encodeDocument, stableFidelity } from "@/lib/files";
 import { findMatch, replaceAllText, replacementFor, type SearchOptions } from "@/lib/search";
@@ -154,6 +155,7 @@ export default function NotepadApp() {
       history(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       languageExtension(language),
+      columnEditing(),
       EditorState.allowMultipleSelections.of(true),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -1010,6 +1012,7 @@ export default function NotepadApp() {
   const selection = active?.state.selection.main;
   const line = active && selection ? active.state.doc.lineAt(selection.head) : null;
   const column = line && selection ? selection.head - line.from + 1 : 1;
+  const selectedCount = active ? selectedCharacterCount(active.state) : 0;
   void version;
 
   const menuButton = (label: string, children: React.ReactNode) => (
@@ -1160,7 +1163,7 @@ export default function NotepadApp() {
         <span className="message">{message}</span>
         <button type="button" className="autosave" aria-pressed={autoSave} title={autoSave ? "Auto Save writes a file about a second after you stop typing, once that file has been saved." : "Auto Save is off"} onClick={() => setAutoSaveEnabled(!autoSave)}>{autoSave ? "Auto Save" : "Manual"}</button>
         <span>Ln {line?.number ?? 1}, Col {column}</span>
-        <span>Sel {selection ? selection.to - selection.from : 0}</span>
+        <span>Sel {selectedCount}</span>
         <span>{active?.language === "text" ? "Normal text" : active?.language ?? "Text"}</span>
         <span>{active?.encoding ?? "UTF-8"}</span>
         <span>{active?.lineEnding ?? "LF"}</span>

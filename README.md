@@ -29,6 +29,7 @@ npm run test:e2e
 - New, multi-file Open, Save, Save As, close confirmation, and duplicate basenames.
 - Per-tab CodeMirror state: contents, selection, scroll, syntax, and undo/redo history survive tab switches.
 - Line numbers/current line, status bar, indentation/outdentation, select all, word wrap, and JavaScript, TypeScript, JSON, HTML, and CSS highlighting.
+- Alt or Option drag selects a rectangular column. Typing replaces that block on every line, and Backspace or Delete removes it. Shift+Alt+arrow extends the same block from the keyboard.
 - Find Next/Previous, Replace, and one-undo-step Replace All with case, whole-word, ECMAScript regex, and wrap controls.
 - Direct local writes through the File System Access API, with file-input open and download export fallbacks. Status text distinguishes a direct write from an export.
 - UTF-8 with/without BOM and uniform LF/CRLF preservation. Mixed endings and invalid UTF-8 require an explicit conversion decision before overwrite.
@@ -48,4 +49,4 @@ See [the reference and parity report](docs/reference-and-parity.md) and [retaine
 
 Chromium browsers support direct file handles. Other browsers use `<input type=file>` to open and a download to export. A downloaded copy cannot be proven written by the page, so the UI labels it as an export. Browser handles are intentionally not serialized into recovery; after reload, re-grant access or use Save As.
 
-The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes column editing, macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, shell integration, and Notepad++'s broader encoding/code-page set. Workspace search skips `node_modules`, `.git`, and common build folders, and indexes at most 5,000 files per folder.
+The regex engine is JavaScript ECMAScript `RegExp` with Unicode and global flags, not Notepad++'s Boost.Regex engine. The first release excludes macros, split views, file watching, printing, sessions beyond local recovery, remote files, native DLL plugins, Plugin Admin, shell integration, and Notepad++'s broader encoding/code-page set. Workspace search skips `node_modules`, `.git`, and common build folders.
