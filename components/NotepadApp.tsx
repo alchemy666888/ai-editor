@@ -17,6 +17,7 @@ import { isRepeatableShortcut, keyContext, parseGoto, shortcutFromKey, type Shor
 import { directoryPermission, filesFromLocalFolder, indexDirectory, loadWorkspaceRecords, requestDirectoryAccess, saveWorkspaceRecords, type WorkspaceFile } from "@/lib/workspaces";
 import type { DocumentTab, Encoding, FileSystemDirectoryHandleLike, FileSystemFileHandleLike, LanguageId, LineEnding, RecoveredDocument } from "@/lib/types";
 import OutlinePanel from "@/components/OutlinePanel";
+import TerminalPanel from "@/components/TerminalPanel";
 import outlineStyles from "@/components/outline-panel.module.css";
 import ContentSearch from "@/components/ContentSearch";
 import QuickOpen from "@/components/QuickOpen";
@@ -99,6 +100,9 @@ export default function NotepadApp() {
   const [menu, setMenu] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const terminalOpenRef = useRef(false);
+  terminalOpenRef.current = terminalOpen;
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState<SearchOptions>(initialSearch);
   const [replacement, setReplacement] = useState("");
@@ -929,6 +933,13 @@ export default function NotepadApp() {
     chordTimerRef.current = null;
   }, []);
 
+  const toggleTerminalPanel = () => {
+    const next = !terminalOpenRef.current;
+    terminalOpenRef.current = next;
+    setTerminalOpen(next);
+    if (!next) viewRef.current?.focus();
+  };
+
   runShortcutRef.current = (event: KeyboardEvent) => {
     if (event.isComposing) return;
     const context = keyContext(event.target);
@@ -979,6 +990,10 @@ export default function NotepadApp() {
       ...context,
     });
     if (!decision) return;
+    if (decision.id === "terminalPassthrough") {
+      if (decision.prevent) event.preventDefault();
+      return;
+    }
     if (event.repeat && !isRepeatableShortcut(decision.id)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1050,6 +1065,7 @@ export default function NotepadApp() {
         chordTimerRef.current = window.setTimeout(() => { chordRef.current = false; }, 1600);
         setMessage("Ctrl+K — press S to save all open files.");
       },
+      toggleTerminal: () => toggleTerminalPanel(),
       suppress: () => {
         const reload = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
         const newTab = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "t" && !event.shiftKey;
@@ -1141,6 +1157,7 @@ export default function NotepadApp() {
           {menuButton("View", <>
             {item("Word wrap", toggleWrap, "", wordWrap)}
             {item("Document outline", () => { setOutlineOpen((open) => !open); setMenu(null); }, "", outlineOpen)}
+            {item("Terminal", () => { toggleTerminalPanel(); setMenu(null); }, "Ctrl+`", terminalOpen)}
             {item("Auto Save", () => setAutoSaveEnabled(!autoSave), "", autoSave)}
           </>)}
         </nav>
@@ -1157,6 +1174,7 @@ export default function NotepadApp() {
           <button aria-label="Find and replace" title="Find / Replace" onClick={() => setSearchOpen(true)}>⌕</button>
           <button aria-label="Find in files" title="Find in files (Ctrl+Shift+F)" onClick={() => openContentSearch()}>≡</button>
           <button aria-label="Toggle word wrap" className={wordWrap ? "active" : ""} title="Word wrap" onClick={toggleWrap}>↩</button>
+          <button aria-label="Toggle terminal" className={terminalOpen ? "active" : ""} title="Terminal (Ctrl+`)" onClick={toggleTerminalPanel}>&gt;_</button>
         </div>
         <input ref={fileInputRef} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -1254,6 +1272,7 @@ export default function NotepadApp() {
           />
         )}
       </div>
+      <TerminalPanel open={terminalOpen} onHide={toggleTerminalPanel} />
       </div>
       </div>
 
