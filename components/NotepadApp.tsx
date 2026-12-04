@@ -30,7 +30,7 @@ const EDITOR_FONT_MIN = 11;
 const EDITOR_FONT_MAX = 28;
 const EDITOR_FONT_DEFAULT = 15;
 
-type SaveMode = "manual" | "auto";
+type SaveMode = "manual" | "auto" | "direct";
 
 interface ClosedDocument {
   name: string;
@@ -139,6 +139,7 @@ export default function NotepadApp() {
       history(),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       languageExtension(language),
+      EditorState.allowMultipleSelections.of(true),
       wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       EditorView.updateListener.of((update) => {
@@ -334,14 +335,17 @@ export default function NotepadApp() {
   }, [markSaved]);
 
   const performSave = useCallback(async (document: DocumentTab, forceSaveAs = false, mode: SaveMode = "manual"): Promise<boolean> => {
-    if (document.id === activeIdRef.current && viewRef.current) document.state = viewRef.current.state;
+    const unattended = mode === "auto" || mode === "direct";
+    const stillOpen = () => documentsRef.current.some((item) => item.id === document.id);
+    const automaticSaveReady = () => stillOpen() && document.dirty && Boolean(document.handle) && (mode !== "auto" || autoSaveEnabledRef.current);
+    if (document.id === activeIdRef.current && viewRef.current && stillOpen()) document.state = viewRef.current.state;
     if (mode === "manual") {
       const pending = autoTimersRef.current.get(document.id);
       if (pending) clearTimeout(pending);
       autoTimersRef.current.delete(document.id);
     }
-    if (mode === "auto" && (!document.dirty || !document.handle)) return false;
-    const fidelity = mode === "auto" ? stableFidelity(document.encoding, document.lineEnding) : chooseFidelity(document);
+    if (unattended && !automaticSaveReady()) return false;
+    const fidelity = mode === "manual" ? chooseFidelity(document) : stableFidelity(document.encoding, document.lineEnding);
     if (!fidelity) {
       if (mode === "manual") setMessage("Save canceled; the document remains modified.");
       return false;
@@ -349,20 +353,26 @@ export default function NotepadApp() {
     const writtenText = document.state.doc.toString();
     const bytes = encodeDocument(writtenText, fidelity.encoding, fidelity.lineEnding);
     let handle = forceSaveAs ? undefined : document.handle;
-    if (mode === "auto" && !handle) return false;
+    if (unattended && !handle) return false;
     try {
       if (!handle && window.showSaveFilePicker) {
         handle = await window.showSaveFilePicker({ suggestedName: document.name });
       }
+      if (unattended && !automaticSaveReady()) return false;
       if (handle) {
         const writable = await handle.createWritable();
         try {
+          if (unattended && !automaticSaveReady()) {
+            await writable.abort?.().catch(() => undefined);
+            return false;
+          }
           await writable.write(bytes);
           await writable.close();
         } catch (error) {
           await writable.abort?.().catch(() => undefined);
           throw error;
         }
+        if (!stillOpen()) return true;
         document.handle = handle;
         document.name = handle.name;
         document.language = detectLanguage(handle.name);
@@ -620,7 +630,7 @@ export default function NotepadApp() {
     }
     let saved = 0;
     for (const document of documents) {
-      const mode: SaveMode = document.handle && stableFidelity(document.encoding, document.lineEnding) ? "auto" : "manual";
+      const mode: SaveMode = document.handle && stableFidelity(document.encoding, document.lineEnding) ? "direct" : "manual";
       if (await saveDocumentRef.current(document, false, mode)) saved += 1;
       else if (mode === "manual") break;
     }
